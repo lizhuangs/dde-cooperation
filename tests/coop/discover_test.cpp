@@ -72,7 +72,7 @@ struct OnlineSpy : SignalCapture {
         : SignalCapture(ctrl)
     {
         QObject::connect(ctrl, &DiscoverController::deviceOnline,
-                         ctrl, [this](const QList<DeviceInfoPointer> &infos) {
+                         this, [this](const QList<DeviceInfoPointer> &infos) {
                              ++count;
                              lastList = infos;
                              for (const auto &info : infos)
@@ -90,7 +90,7 @@ struct OfflineSpy : SignalCapture {
         : SignalCapture(ctrl)
     {
         QObject::connect(ctrl, &DiscoverController::deviceOffline,
-                         ctrl, [this](const QString &ip) {
+                         this, [this](const QString &ip) {
                              ++count;
                              lastIP = ip;
                          });
@@ -105,7 +105,7 @@ struct DiscoveryFinishedSpy : SignalCapture {
         : SignalCapture(ctrl)
     {
         QObject::connect(ctrl, &DiscoverController::discoveryFinished,
-                         ctrl, [this](bool ok) {
+                         this, [this](bool ok) {
                              ++count;
                              lastHasFound = ok;
                          });
@@ -120,7 +120,7 @@ struct RegistCompatSpy : SignalCapture {
         : SignalCapture(ctrl)
     {
         QObject::connect(ctrl, &DiscoverController::registCompatAppInfo,
-                         ctrl, [this](bool reg, const QString &json) {
+                         this, [this](bool reg, const QString &json) {
                              ++count;
                              lastReg = reg;
                              lastJson = json;
@@ -565,4 +565,27 @@ TEST_F(DiscoverTest, DISABLED_StartDiscoverBeforeInitIsSafe)  //åŕÂÄæÅÂé
     DiscoverController *ctrl = DiscoverController::instance();
     ctrl->startDiscover();
     SUCCEED();
+}
+
+// ---------------------------------------------------------------------------
+// addService: a history device that comes online must become Connectable
+// ---------------------------------------------------------------------------
+TEST_F(DiscoverTest, AddServiceTurnsOfflineHistoryDeviceConnectable)
+{
+    DiscoverController *ctrl = DiscoverController::instance();
+    ctrl->updateHistoryDevices({ { "192.168.60.5", "Peer" } });
+
+    QVariantMap map = QJsonDocument::fromJson(makeDeviceJson("192.168.60.5", "Peer").toUtf8())
+                              .toVariant().toMap();
+    QZeroConfService zcs(new QZeroConfServiceData);
+    zcs->m_name = QStringLiteral("peer-machine-id");
+    for (auto it = map.constBegin(); it != map.constEnd(); ++it)
+        zcs->m_txt.insert(it.key().toUtf8(), it.value().toString().toUtf8().toBase64());
+
+    ctrl->addService(zcs);
+
+    auto dev = ctrl->findDeviceByIP("192.168.60.5");
+    ASSERT_NE(dev, nullptr);
+    EXPECT_EQ(dev->connectStatus(), DeviceInfo::ConnectStatus::Connectable);
+    EXPECT_EQ(ctrl->d->onlineDeviceList.size(), 1);
 }

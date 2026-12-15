@@ -230,9 +230,9 @@ DeviceInfoPointer DiscoverController::parseDeviceService(QZeroConfService zcs)
     }
 
     auto old = findDeviceByIP(devInfo->ipAddress());
-    if (old) {
+    if (old && old->connectStatus() != DeviceInfo::Offline) {
         DLOG << "Found existing device with the same IP, updating status";
-        // update its status
+        // update its status; an offline history placeholder must not keep a live device offline
         devInfo->setConnectStatus(old->connectStatus());
     } else {
         DLOG << "No existing device found, setting status to Connectable";
@@ -469,6 +469,9 @@ void DiscoverController::addService(QZeroConfService zcs)
         DLOG << "Parsed device info is invalid, ignoring";
         return;
     }
+    // replace the offline history placeholder (or a stale entry) for the same IP
+    if (auto oldinfo = findDeviceByIP(devInfo->ipAddress()))
+        d->onlineDeviceList.removeOne(oldinfo);
 
     d->onlineDeviceList.append(devInfo);
     Q_EMIT deviceOnline({ devInfo });
