@@ -203,6 +203,26 @@ void SettingDialogPrivate::createBasicWidget()
     contentLayout->addSpacing(12);
     contentLayout->addWidget(nameItem);
     contentLayout->addSpacing(12);
+
+    auto *startupMode = new QComboBox(q);
+    startupMode->setObjectName("StartupDisplayMode");
+    startupMode->setFixedWidth(280);
+#ifndef linux
+    setQComboxWinStyle(startupMode);
+#endif
+    startupMode->addItem(tr("Show main window"), false);
+    startupMode->addItem(tr("Show in system tray"), true);
+    const bool inTray = ConfigManager::instance()->appAttribute(
+            AppSettings::GenericGroup, AppSettings::StartInTrayKey).toBool();
+    startupMode->setCurrentIndex(startupMode->findData(inTray));
+    connect(startupMode, qOverload<int>(&QComboBox::currentIndexChanged), this, [startupMode](int) {
+        ConfigManager::instance()->setAppAttribute(
+                AppSettings::GenericGroup, AppSettings::StartInTrayKey, startupMode->currentData());
+    });
+    auto *startupItem = new SettingItem(q);
+    startupItem->setItemInfo(tr("Startup display mode"), startupMode);
+    contentLayout->addWidget(startupItem);
+    contentLayout->addSpacing(12);
 }
 
 void SettingDialogPrivate::createDeviceShareWidget()

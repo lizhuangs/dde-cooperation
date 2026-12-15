@@ -6,6 +6,10 @@
 #include <QShowEvent>
 #include <QKeyEvent>
 #include <QCoreApplication>
+#include <QComboBox>
+#include "configs/settings/configmanager.h"
+#include "configs/settings/settings.h"
+#include "global_defines.h"
 #include "gui/dialogs/settingdialog.h"
 
 using cooperation_core::SettingDialog;
@@ -17,6 +21,35 @@ using cooperation_core::SettingDialog;
 TEST(SettingDialogTest, ConstructDoesNotCrash)
 {
     EXPECT_NO_FATAL_FAILURE({ SettingDialog dlg; });
+}
+
+TEST(SettingDialogTest, StartupDisplayModePersistsAcrossDialogs)
+{
+    auto *settings = ConfigManager::instance()->appSetting();
+    const auto group = AppSettings::GenericGroup;
+    const auto key = AppSettings::StartInTrayKey;
+    const auto previous = settings->value(group, key);
+    settings->remove(group, key);
+    {
+        SettingDialog dialog;
+        auto *mode = dialog.findChild<QComboBox *>("StartupDisplayMode");
+        ASSERT_NE(mode, nullptr);
+        EXPECT_EQ(mode->currentIndex(), 0);
+        mode->setCurrentIndex(1);
+        EXPECT_TRUE(settings->value(group, key).toBool());
+    }
+    {
+        SettingDialog dialog;
+        auto *mode = dialog.findChild<QComboBox *>("StartupDisplayMode");
+        ASSERT_NE(mode, nullptr);
+        EXPECT_EQ(mode->currentIndex(), 1);
+        mode->setCurrentIndex(0);
+        EXPECT_FALSE(settings->value(group, key).toBool());
+    }
+    if (previous.isValid())
+        settings->setValue(group, key, previous);
+    else
+        settings->remove(group, key);
 }
 
 TEST(SettingDialogTest, ShowEventLoadsConfigDoesNotCrash)
