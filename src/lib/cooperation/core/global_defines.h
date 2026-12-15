@@ -100,6 +100,7 @@ namespace AppSettings {
 inline constexpr char IPAddress[] { "IPAddress" };
 inline constexpr char OSType[] { "osType" };
 inline constexpr char GenericGroup[] { "GenericAttribute" };
+inline constexpr char StartInTrayKey[] { "StartInTray" };
 inline constexpr char DeviceNameKey[] { "DeviceName" };
 inline constexpr char DiscoveryModeKey[] { "DiscoveryMode" };
 inline constexpr char PeripheralShareKey[] { "PeripheralShare" };

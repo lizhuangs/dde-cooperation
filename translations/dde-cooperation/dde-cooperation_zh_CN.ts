@@ -549,6 +549,18 @@
 <context>
     <name>cooperation_core::SettingDialogPrivate</name>
     <message>
+        <source>Startup display mode</source>
+        <translation>启动显示方式</translation>
+    </message>
+    <message>
+        <source>Show main window</source>
+        <translation>正常显示</translation>
+    </message>
+    <message>
+        <source>Show in system tray</source>
+        <translation>托盘显示</translation>
+    </message>
+    <message>
         <location filename="../../src/lib/cooperation/core/gui/dialogs/settingdialog.cpp" line="47"/>
         <location filename="../../src/lib/cooperation/core/gui/dialogs/settingdialog.cpp" line="53"/>
         <source>Everyone in the same LAN</source>

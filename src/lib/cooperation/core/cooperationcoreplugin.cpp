@@ -123,6 +123,9 @@ bool CooperaionCorePlugin::start()
     TransferHelper::instance()->registBtn();
     DLOG << "Transfer buttons registered";
 
+    const bool startInTray = isMinilize() || (!onlyTransfer && ConfigManager::instance()->appAttribute(
+            AppSettings::GenericGroup, AppSettings::StartInTrayKey).toBool());
+
     if (onlyTransfer) {
         DLOG << "Running in transfer-only mode";
         // transfer deepend cooperation, not need network & share. bind the sendfile command.
@@ -178,7 +181,7 @@ bool CooperaionCorePlugin::start()
 #endif
 
 #ifdef __linux__
-        if (CommonUitls::isFirstStart()) {
+        if (!startInTray && CommonUitls::isFirstStart()) {
             DLOG << "First start detected, showing feature dialog";
             DFeatureDisplayDialog *dlg = qApp->featureDisplayDialog();
             auto btn = dlg->getButton(0);
@@ -189,7 +192,7 @@ bool CooperaionCorePlugin::start()
 #endif
     }
 
-    if (isMinilize()) {
+    if (startInTray) {
         DLOG << "Starting minimized";
         dMain->minimizedAPP();
     } else {
