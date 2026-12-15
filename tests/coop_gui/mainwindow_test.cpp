@@ -8,6 +8,9 @@
 #include <QScopedPointer>
 #include <QCloseEvent>
 #include <QDialog>
+#include <QMenu>
+#include <QSystemTrayIcon>
+#include "gui/dialogs/settingdialog.h"
 #include <QTimer>
 #include <QCoreApplication>
 #include "gui/mainwindow.h"
@@ -123,6 +126,24 @@ TEST_F(MainWindowTest, OnSetQRCodeDoesNotCrash)
 static MainWindowPrivate *priv(MainWindow *w)
 {
     return access_private_field::MainWindowd(*w).data();
+}
+
+TEST_F(MainWindowTest, TraySettingsOpensOneDialogWhileMainWindowStaysHidden)
+{
+    w->minimizedAPP();
+    const auto actions = priv(w)->trayIcon->contextMenu()->actions();
+    ASSERT_EQ(actions.size(), 3);
+    EXPECT_EQ(actions.at(0)->text(), MainWindow::tr("Restore"));
+    EXPECT_EQ(actions.at(1)->text(), MainWindowPrivate::tr("Settings"));
+    EXPECT_EQ(actions.at(2)->text(), MainWindow::tr("Quit"));
+    actions.at(1)->trigger();
+    actions.at(1)->trigger();
+    const auto dialogs = w->findChildren<cooperation_core::SettingDialog *>();
+    ASSERT_EQ(dialogs.size(), 1);
+    EXPECT_TRUE(dialogs.first()->isVisible());
+    EXPECT_TRUE(w->isHidden());
+    dialogs.first()->close();
+    EXPECT_TRUE(w->isHidden());
 }
 
 // handleSettingMenuTriggered(kSettings):首次创建 SettingDialog;再次因 SettingDialogShown

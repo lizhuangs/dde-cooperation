@@ -379,12 +379,16 @@ void MainWindow::minimizedAPP()
 
     QMenu *trayMenu = new QMenu(this);
     QAction *restoreAction = trayMenu->addAction(tr("Restore"));
+    QAction *settingsAction = trayMenu->addAction(MainWindowPrivate::tr("Settings"));
     QAction *quitAction = trayMenu->addAction(tr("Quit"));
 
     d->trayIcon->setContextMenu(trayMenu);
     d->trayIcon->show();
 
     QObject::connect(restoreAction, &QAction::triggered, this, &QMainWindow::show);
+    QObject::connect(settingsAction, &QAction::triggered, this, [this] {
+        d->handleSettingMenuTriggered(MenuAction::kSettings);
+    });
     QObject::connect(quitAction, &QAction::triggered, qApp, &QApplication::quit);
     QObject::connect(d->trayIcon, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
         if (reason == QSystemTrayIcon::Trigger)
