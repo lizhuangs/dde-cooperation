@@ -31,6 +31,7 @@
 #include "base/Stopwatch.h"
 #include "common/stdvector.h"
 
+#include <poll.h>
 #include <cstdio>
 #include <cstring>
 #include <X11/Xatom.h>
@@ -86,14 +87,14 @@ XWindowsClipboard::XWindowsClipboard(IXWindowsImpl* impl, Display* display,
     }
 
     // add converters, most desired first
-    m_converters.push_back(new XWindowsClipboardHTMLConverter(m_display,
-                                "text/html"));
-    m_converters.push_back(new XWindowsClipboardHTMLConverter(m_display,
-                                "application/x-moz-nativehtml"));
     // Image converters - PNG/JPEG first (more efficient), then BMP
     m_converters.push_back(new XWindowsClipboardImageConverter(m_display, "image/png"));
     m_converters.push_back(new XWindowsClipboardImageConverter(m_display, "image/jpeg"));
     m_converters.push_back(new XWindowsClipboardImageConverter(m_display, "image/bmp"));
+    m_converters.push_back(new XWindowsClipboardHTMLConverter(m_display,
+                                "text/html"));
+    m_converters.push_back(new XWindowsClipboardHTMLConverter(m_display,
+                                "application/x-moz-nativehtml"));
     m_converters.push_back(new XWindowsClipboardUTF8Converter(m_display,
                                 "text/plain;charset=UTF-8"));
     m_converters.push_back(new XWindowsClipboardUTF8Converter(m_display,
@@ -197,8 +198,10 @@ XWindowsClipboard::addSimpleRequest(Window requestor,
             if (m_added[clipboardFormat]) {
                 try {
                     data   = converter->fromIClipboard(m_data[clipboardFormat]);
-                    format = converter->getDataSize();
-                    type   = converter->getAtom();
+                    if (clipboardFormat != IClipboard::kBitmap || !data.empty()) {
+                        format = converter->getDataSize();
+                        type   = converter->getAtom();
+                    }
                 }
                 catch (...) {
                     // ignore -- cannot convert
@@ -535,6 +538,7 @@ XWindowsClipboard::icccmFillCache()
     const UInt32 numTargets = data.size() / sizeof(Atom);
     LOG((CLOG_DEBUG "  available targets: %s", XWindowsUtil::atomsToString(m_display, targets, numTargets).c_str()));
 
+    std::string imageData;
     // try each converter in order (because they're in order of
     // preference).
     for (ConverterList::const_iterator index = m_converters.begin();
@@ -574,11 +578,18 @@ XWindowsClipboard::icccmFillCache()
 
         // add to clipboard and note we've done it
         IClipboard::EFormat format = converter->getFormat();
+        // 部分剪贴板所有者对文本请求也返回原图，避免把二进制图片发布成文本。
+        if (!imageData.empty() && imageData == targetData) {
+            continue;
+        }
         std::string converted = converter->toIClipboard(targetData);
         if (!converted.empty()) {
             if (converted.size() > kMaxClipboardSize) {
                 LOG((CLOG_DEBUG1 "image too large (%zu bytes), skipping", converted.size()));
                 continue;
+            }
+            if (format == IClipboard::kBitmap) {
+                imageData.swap(targetData);
             }
             m_data[format]  = converted;
             m_added[format] = true;
@@ -1353,36 +1364,24 @@ XWindowsClipboard::CICCCMGetClipboard::readClipboard(Display* display,
     std::vector<XEvent> events;
     Stopwatch timeout(false);    // timer not stopped, not triggered
     static const double s_timeout = 0.25;    // FIXME -- is this too short?
-    bool noWait = false;
+    pollfd connection{ConnectionNumber(display), POLLIN, 0};
     while (!m_done && !m_failed) {
-        // fail if timeout has expired
-        if (timeout.getTime() >= s_timeout) {
+        const double remaining = s_timeout - timeout.getTime();
+        if (remaining <= 0) {
             m_failed = true;
             break;
         }
-
-        // process events if any otherwise sleep
-        if (noWait || XPending(display) > 0) {
-            while (!m_done && !m_failed && (noWait || XPending(display) > 0)) {
-                XNextEvent(display, &xevent);
-                if (!processEvent(display, &xevent)) {
-                    // not processed so save it
-                    events.push_back(xevent);
-                }
-                else {
-                    // reset timer since we've made some progress
-                    timeout.reset();
-
-                    // don't sleep anymore, just block waiting for events.
-                    // we're assuming here that the clipboard owner will
-                    // complete the protocol correctly.  if we continue to
-                    // sleep we'll get very bad performance.
-                    noWait = true;
-                }
-            }
+        // 分块传输期间也保留超时，避免剪贴板所有者退出后一直阻塞。
+        if (XPending(display) == 0) {
+            poll(&connection, 1, static_cast<int>(remaining * 1000) + 1);
+            continue;
+        }
+        XNextEvent(display, &xevent);
+        if (processEvent(display, &xevent)) {
+            timeout.reset();
         }
         else {
-            ARCH->sleep(0.01);
+            events.push_back(xevent);
         }
     }
 
@@ -1463,15 +1462,9 @@ XWindowsClipboard::CICCCMGetClipboard::processEvent(
         return true;
     }
 
-    // note if incremental.  if we're already incremental then the
-    // selection owner is busted.  if the INCR property has no size
-    // then the selection owner is busted.
+    // xclip 等程序可能省略 INCR 长度提示，按结束块判断传输完成。
     if (target == m_atomIncr) {
         if (m_incr) {
-            m_failed = true;
-            m_error  = true;
-        }
-        else if (m_data->size() == oldSize) {
             m_failed = true;
             m_error  = true;
         }

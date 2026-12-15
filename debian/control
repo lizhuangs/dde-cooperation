@@ -17,6 +17,7 @@ Build-Depends:
  libzip-dev,
  libcurl4-openssl-dev,
  libxtst-dev,
+ libgdk-pixbuf-2.0-dev,
  libavahi-compat-libdnssd-dev,
  libxinerama-dev,
  libxrandr-dev,

@@ -16,6 +16,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <gdk-pixbuf/gdk-pixbuf.h>
 #include "platform/XWindowsClipboardImageConverter.h"
 #include "base/Log.h"
 
@@ -251,17 +252,59 @@ XWindowsClipboardImageConverter::isJPEG() const
             strcmp(m_atomName, "image/jpg") == 0);
 }
 
-std::string
-XWindowsClipboardImageConverter::fromIClipboard(const std::string& data) const
+static std::string encodeImage(const std::string& data, const char* format)
 {
-    // This direction is rarely used: internal clipboard (BMP DIB) -> X11
-    // Only support BMP output for simplicity
-    if (data.empty() || !isBMP()) {
+    // Barrier 使用 40 字节的 BITMAPINFOHEADER，像素按 BGR 或 BGRX 排列。
+    const auto* dib = reinterpret_cast<const UInt8*>(data.data());
+    const SInt32 width = static_cast<SInt32>(fromLEU32(dib + 4));
+    const SInt32 height = static_cast<SInt32>(fromLEU32(dib + 8));
+    if (fromLEU32(dib) != 40 || fromLEU32(dib + 16) != 0 ||
+        width <= 0 || width > 16384 || height == 0 || height < -16384 || height > 16384 ||
+        dib[12] != 1 || dib[13] != 0 || dib[15] != 0 || (dib[14] != 24 && dib[14] != 32)) {
+        return {};
+    }
+    const int rows = std::abs(height);
+    const int step = dib[14] / 8;
+    const int stride = (width * step + 3) & ~3;
+    if (static_cast<size_t>(stride) * rows > data.size() - 40) {
         return {};
     }
 
-    // BMP needs file header added (DIB -> BMP file)
+    std::unique_ptr<GdkPixbuf, decltype(&g_object_unref)> image(
+        gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, width, rows), g_object_unref);
+    if (!image) {
+        return {};
+    }
+    auto* dst = gdk_pixbuf_get_pixels(image.get());
+    const int dstStride = gdk_pixbuf_get_rowstride(image.get());
+    for (int y = 0; y < rows; ++y) {
+        const auto* src = dib + 40 + (height > 0 ? rows - 1 - y : y) * stride;
+        for (int x = 0; x < width; ++x, src += step) {
+            dst[3 * x] = src[2];
+            dst[3 * x + 1] = src[1];
+            dst[3 * x + 2] = src[0];
+        }
+        dst += dstStride;
+    }
+    gchar* buffer = nullptr;
+    gsize length = 0;
+    if (!gdk_pixbuf_save_to_buffer(image.get(), &buffer, &length, format, nullptr, nullptr)) {
+        return {};
+    }
+    std::unique_ptr<gchar, decltype(&g_free)> output(buffer, g_free);
+    return std::string(output.get(), length);
+}
+
+std::string
+XWindowsClipboardImageConverter::fromIClipboard(const std::string& data) const
+{
     if (data.size() <= 40) {
+        return {};
+    }
+    if (isPNG() || isJPEG()) {
+        return encodeImage(data, isPNG() ? "png" : "jpeg");
+    }
+    if (!isBMP()) {
         return {};
     }
     UInt8 header[14];
