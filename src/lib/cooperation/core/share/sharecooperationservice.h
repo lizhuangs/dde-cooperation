@@ -70,6 +70,10 @@ public:
     bool isRunning();
     void terminateAllBarriers();
 
+signals:
+    // The barrier client finished the (TLS) handshake with the server.
+    void barrierConnected();
+
 public slots:
     bool restartBarrier();
     bool startBarrier();

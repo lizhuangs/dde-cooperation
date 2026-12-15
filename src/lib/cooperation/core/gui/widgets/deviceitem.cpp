@@ -6,6 +6,7 @@
 #include "buttonboxwidget.h"
 #include "gui/utils/cooperationguihelper.h"
 #include "common/log.h"
+#include "utils/rememberedconnection.h"
 
 #ifdef linux
 #    include <DPalette>
@@ -192,6 +193,13 @@ void DeviceItem::setDeviceName(const QString &name)
     DLOG << "Device name set to:" << showName.toStdString();
 }
 
+QString DeviceItem::rememberedText(const QString &state) const
+{
+    if (!RememberedConnection::load().isRemembered(devInfo->ipAddress()))
+        return state;
+    return QString("%1 · %2").arg(state, tr("Remembered"));
+}
+
 void DeviceItem::setDeviceStatus(DeviceInfo::ConnectStatus status)
 {
     DLOG << "Setting device status to:" << (int)status;
@@ -202,14 +210,18 @@ void DeviceItem::setDeviceStatus(DeviceInfo::ConnectStatus status)
         bool isPC = devInfo->deviceType() == DeviceInfo::DeviceType::PC;
         QIcon icon = QIcon::fromTheme(isPC ? Kcomputer_connected : "connect_phone");
         iconLabel->setPixmap(icon.pixmap(52, 52));
-        stateLabel->setText(tr("connected"));
+        stateLabel->setText(rememberedText(tr("connected")));
         DLOG << "Device status set to Connected";
     } break;
     case DeviceInfo::Connectable: {
         DLOG << "Setting status to Connectable";
         QIcon icon = QIcon::fromTheme(Kcomputer_can_connect);
         iconLabel->setPixmap(icon.pixmap(52, 52));
-        stateLabel->setText(tr("connectable"));
+        const auto rec = RememberedConnection::load();
+        if (RememberedConnection::autoConnecting() && rec.isServerOf(devInfo->ipAddress()))
+            stateLabel->setText(tr("Auto connecting..."));
+        else
+            stateLabel->setText(rememberedText(tr("connectable")));
         DLOG << "Device status set to Connectable";
     } break;
     case DeviceInfo::Offline:

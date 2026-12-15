@@ -47,6 +47,7 @@ FILE(GLOB PLUGIN_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/net/cooconstrants.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/net/networkutil*"
     "${CMAKE_CURRENT_SOURCE_DIR}/net/helper/sharehelper*"
+    "${CMAKE_CURRENT_SOURCE_DIR}/net/helper/autoconnector*"
     "${CMAKE_CURRENT_SOURCE_DIR}/net/helper/transferhelper*"
     "${CMAKE_CURRENT_SOURCE_DIR}/net/helper/dialogs/*"
     "${CMAKE_CURRENT_SOURCE_DIR}/*.json"

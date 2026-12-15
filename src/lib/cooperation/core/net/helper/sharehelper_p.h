@@ -9,11 +9,13 @@
 #include "dialogs/cooperationtaskdialog.h"
 
 #include "net/cooconstrants.h"
+#include "autoconnector.h"
 
 #ifdef linux
 #    include <QDBusInterface>
 #    include <net/linux/noticeutil.h>
 #endif
+#include <QElapsedTimer>
 #include <QTimer>
 
 namespace cooperation_core {
@@ -34,6 +36,17 @@ public:
     void startClientBarrier();
     void probeBarrierServer(const QString &ip, int attemptsLeft);
     void startTunnelBarrier(const QString &ip);
+
+    // remembered connection
+    void initAutoConnect();
+    bool canAutoConnect() const;
+    void autoConnect();
+    void refreshAutoConnectState();
+    void saveRemembered(int role, const QString &ip, const QString &name, const QString &print);
+    // Shared cleanup for disconnect, heartbeat timeout and auto accept rollback.
+    void resetSession();
+    // Shows the fail page, or only logs it during a silent auto request.
+    void showFailPage(const QString &title, const QString &msg, bool retry);
 
 public Q_SLOTS:
     void onActionTriggered(const QString &action);
@@ -66,6 +79,14 @@ public:
     QString targetDevName;
     QString recvServerPrint { "" };
     QString selfFingerPrint { "" };
+
+    AutoConnector *autoConnector { nullptr };
+    // The current outgoing request was started by the auto connector.
+    bool silent { false };
+    // When the last incoming request arrived (receive side).
+    QElapsedTimer recvRequestAt;
+    // Rolls back an auto accepted session whose barrier never connected.
+    QTimer autoAcceptGuard;
 
 #ifdef __linux__
     NoticeUtil *notice { nullptr };

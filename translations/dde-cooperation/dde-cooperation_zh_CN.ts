@@ -73,6 +73,16 @@
 <context>
     <name>cooperation_core::CooperationTaskDialog</name>
     <message>
+        <location filename="../../src/lib/cooperation/core/net/helper/dialogs/cooperationtaskdialog.cpp" line="0"/>
+        <source>Remember and auto-connect at startup</source>
+        <translation>记住此连接，开机自动连接</translation>
+    </message>
+    <message>
+        <location filename="../../src/lib/cooperation/core/net/helper/dialogs/cooperationtaskdialog.cpp" line="0"/>
+        <source>Remember this connection and connect automatically at startup</source>
+        <translation>记住此连接，开机后自动连接</translation>
+    </message>
+    <message>
         <location filename="../../src/lib/cooperation/core/net/helper/dialogs/cooperationtaskdialog.cpp" line="113"/>
         <location filename="../../src/lib/cooperation/core/net/helper/dialogs/cooperationtaskdialog.cpp" line="134"/>
         <source>Cancel</source>
@@ -172,6 +182,16 @@
 </context>
 <context>
     <name>cooperation_core::DeviceItem</name>
+    <message>
+        <location filename="../../src/lib/cooperation/core/gui/widgets/deviceitem.cpp" line="0"/>
+        <source>Remembered</source>
+        <translation>已记住</translation>
+    </message>
+    <message>
+        <location filename="../../src/lib/cooperation/core/gui/widgets/deviceitem.cpp" line="0"/>
+        <source>Auto connecting...</source>
+        <translation>正在自动连接…</translation>
+    </message>
     <message>
         <location filename="../../src/lib/cooperation/core/gui/widgets/deviceitem.cpp" line="205"/>
         <source>connected</source>
@@ -649,6 +669,16 @@
 <context>
     <name>cooperation_core::ShareHelper</name>
     <message>
+        <location filename="../../src/lib/cooperation/core/net/helper/sharehelper.cpp" line="0"/>
+        <source>Forget this connection</source>
+        <translation>忘记此连接</translation>
+    </message>
+    <message>
+        <location filename="../../src/lib/cooperation/core/net/helper/sharehelper.cpp" line="0"/>
+        <source>Always accept</source>
+        <translation>总是接受</translation>
+    </message>
+    <message>
         <location filename="../../src/lib/cooperation/core/net/helper/sharehelper.cpp" line="309"/>
         <source>connect</source>
         <translation>连接</translation>
@@ -781,6 +811,16 @@
 </context>
 <context>
     <name>cooperation_core::ShareHelperPrivate</name>
+    <message>
+        <location filename="../../src/lib/cooperation/core/net/helper/sharehelper.cpp" line="0"/>
+        <source>Waiting for &quot;%1&quot; to come online, will retry automatically</source>
+        <translation>正在等待“%1”上线，将自动重试</translation>
+    </message>
+    <message>
+        <location filename="../../src/lib/cooperation/core/net/helper/sharehelper.cpp" line="0"/>
+        <source>Reconnected to &quot;%1&quot;</source>
+        <translation>已重新连接“%1”</translation>
+    </message>
     <message>
         <location filename="../../src/lib/cooperation/core/net/helper/sharehelper.cpp" line="129"/>
         <location filename="../../src/lib/cooperation/core/net/helper/sharehelper.cpp" line="136"/>

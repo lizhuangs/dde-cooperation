@@ -23,6 +23,7 @@ file(GLOB COOP_SRC
     "${CD}/share/*.cpp"
     "${CD}/net/networkutil*.cpp"
     "${CD}/net/helper/sharehelper*.cpp"
+    "${CD}/net/helper/autoconnector*.cpp"
     "${CD}/net/helper/transferhelper*.cpp"
     "${CD}/net/helper/dialogs/*.cpp"
     "${CD}/net/compatwrapper*.cpp"
@@ -66,6 +67,7 @@ add_executable(coop_tests ${COOP_SRC}
     ${CMAKE_CURRENT_SOURCE_DIR}/phonehelper_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/networkutil_stub_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/taskdialog_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/rememberedconnection_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/commandparser_test.cpp
     ${CMAKE_SOURCE_DIR}/tests/session_core/protoendpoint_test.cpp
     ${CMAKE_SOURCE_DIR}/tests/session_core/protoclient_server_test.cpp

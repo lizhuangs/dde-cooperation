@@ -478,6 +478,8 @@ void ShareCooperationService::appendLogRaw(const QString &text, bool error)
             //     DLOG << line.toStdString();
             // }
             DLOG << line.toStdString();
+            if (_brrierType == BarrierType::Client && line.contains(QLatin1String("connected to server")))
+                emit barrierConnected();
         }
     }
 }

@@ -6,6 +6,7 @@
 #include "common/commonutils.h"
 
 #include <QVBoxLayout>
+#include <QCheckBox>
 
 using namespace cooperation_core;
 using namespace deepin_cross;
@@ -21,6 +22,16 @@ void CooperationTaskDialog::switchWaitPage(const QString &title)
     DLOG << "Switching to wait page, title:" << title.toStdString();
     setTaskTitle(title);
     switchLayout->setCurrentIndex(0);
+}
+
+void CooperationTaskDialog::setRememberChecked(bool checked)
+{
+    rememberBox->setChecked(checked);
+}
+
+bool CooperationTaskDialog::isRememberChecked() const
+{
+    return rememberBox->isChecked();
 }
 
 void CooperationTaskDialog::switchFailPage(const QString &title, const QString &msg, bool retry)
@@ -113,7 +124,12 @@ QWidget *CooperationTaskDialog::createWaitPage()
     QPushButton *celBtn = new QPushButton(tr("Cancel", "button"), this);
     connect(celBtn, &QPushButton::clicked, this, &CooperationTaskDialog::waitCanceled);
 
+    // Keep the label short: the dialog has a fixed width of 380px.
+    rememberBox = new QCheckBox(tr("Remember and auto-connect at startup"), this);
+    rememberBox->setToolTip(tr("Remember this connection and connect automatically at startup"));
+
     vlayout->addWidget(spinner, 0, Qt::AlignHCenter);
+    vlayout->addWidget(rememberBox, 0, Qt::AlignHCenter);
     vlayout->addWidget(celBtn, 0, Qt::AlignBottom);
 
     DLOG << "Wait page created with spinner and cancel button";

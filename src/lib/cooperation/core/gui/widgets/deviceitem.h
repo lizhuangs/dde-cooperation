@@ -77,6 +77,8 @@ private:
     void initConnect();
     void setDeviceName(const QString &name);
     void setDeviceStatus(DeviceInfo::ConnectStatus status);
+    // Appends the "Remembered" tag when this device is remembered.
+    QString rememberedText(const QString &state) const;
 
 private:
     CooperationLabel *iconLabel { nullptr };

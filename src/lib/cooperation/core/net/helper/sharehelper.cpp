@@ -7,6 +7,7 @@
 #include "net/networkutil.h"
 #include "utils/historymanager.h"
 #include "utils/cooperationutil.h"
+#include "utils/rememberedconnection.h"
 #include "discover/deviceinfo.h"
 
 #include "configs/settings/configmanager.h"
@@ -41,20 +42,36 @@ inline constexpr char NotifyServerIfce[] { "org.freedesktop.Notifications" };
 
 inline constexpr char NotifyRejectAction[] { "reject" };
 inline constexpr char NotifyAcceptAction[] { "accept" };
+inline constexpr char NotifyAlwaysAction[] { "always-accept" };
 
 inline constexpr char ConnectButtonId[] { "connect-button" };
 inline constexpr char DisconnectButtonId[] { "disconnect-button" };
+inline constexpr char ForgetButtonId[] { "forget-button" };
+
+// Covers the BARRIER_READY wait and the direct/tunnel probing.
+inline constexpr int AutoAcceptGuardMs { 30 * 1000 };
+// An incoming request is answered or expired within this window.
+inline constexpr int IncomingRequestMs { 10 * 1000 };
 
 #ifdef __linux__
 inline constexpr char Kconnect[] { "connect" };
 inline constexpr char Kdisconnect[] { "disconnect" };
+inline constexpr char Kforget[] { "edit-delete" };
 #else
 inline constexpr char Kconnect[] { ":/icons/deepin/builtin/texts/connect_18px.svg" };
 inline constexpr char Kdisconnect[] { ":/icons/deepin/builtin/texts/disconnect_18px.svg" };
+inline constexpr char Kforget[] { ":/icons/deepin/builtin/texts/disconnect_18px.svg" };
 #endif
 
 using namespace cooperation_core;
 using namespace deepin_cross;
+
+namespace {
+bool rememberedServer(const QString &ip)
+{
+    return RememberedConnection::load().isServerOf(ip);
+}
+}   // namespace
 
 ShareHelperPrivate::ShareHelperPrivate(ShareHelper *qq)
     : q(qq)
@@ -101,7 +118,23 @@ void ShareHelperPrivate::initConnect()
         startClientBarrier();
     });
 
-    connect(taskDialog(), &CooperationTaskDialog::retryConnected, q, [this] { q->connectToDevice(targetDeviceInfo); });
+    autoAcceptGuard.setInterval(AutoAcceptGuardMs);
+    autoAcceptGuard.setSingleShot(true);
+    connect(&autoAcceptGuard, &QTimer::timeout, this, [this] {
+        if (!isRecvMode || !targetDeviceInfo
+            || targetDeviceInfo->connectStatus() != DeviceInfo::Connected)
+            return;
+        WLOG << "Auto accept rolled back: barrier not connected";
+        NetworkUtil::instance()->sendDisconnectShareEvents(senderDeviceIp);
+        resetSession();
+    });
+    connect(ShareCooperationServiceManager::instance()->client().data(), &ShareCooperationService::barrierConnected,
+            &autoAcceptGuard, &QTimer::stop);
+
+    connect(taskDialog(), &CooperationTaskDialog::retryConnected, q, [this] {
+        silent = false;
+        q->connectToDevice(targetDeviceInfo);
+    });
     connect(taskDialog(), &CooperationTaskDialog::rejectRequest, this, [this] { onActionTriggered(NotifyRejectAction); });
     connect(taskDialog(), &CooperationTaskDialog::acceptRequest, this, [this] { onActionTriggered(NotifyAcceptAction); });
     connect(taskDialog(), &CooperationTaskDialog::waitCanceled, this, &ShareHelperPrivate::cancelShareApply);
@@ -149,6 +182,146 @@ void ShareHelperPrivate::stopCooperation()
         q->disconnectToDevice(targetDeviceInfo);
     }
     DLOG << "Cooperation stopped";
+}
+
+void ShareHelperPrivate::initAutoConnect()
+{
+    AutoConnector::Actions acts;
+    acts.canConnect = [this] { return canAutoConnect(); };
+    acts.connect = [this] { autoConnect(); };
+    autoConnector = new AutoConnector(acts, this);
+
+    connect(autoConnector, &AutoConnector::stateChanged, this, [this] { refreshAutoConnectState(); });
+    connect(autoConnector, &AutoConnector::waitingTooLong, this, [this] {
+        const auto rec = RememberedConnection::load();
+        static QString body(tr("Waiting for \"%1\" to come online, will retry automatically"));
+        const QString name = rec.deviceName.isEmpty() ? rec.ip : rec.deviceName;
+        notifyMessage(body.arg(CommonUitls::elidedText(name, Qt::ElideMiddle, 15)), {}, 5 * 1000);
+    });
+    connect(autoConnector, &AutoConnector::reconnected, this, [this] {
+        const auto rec = RememberedConnection::load();
+        static QString body(tr("Reconnected to \"%1\""));
+        const QString name = rec.deviceName.isEmpty() ? rec.ip : rec.deviceName;
+        notifyMessage(body.arg(CommonUitls::elidedText(name, Qt::ElideMiddle, 15)), {}, 3 * 1000);
+    });
+    connect(DiscoverController::instance(), &DiscoverController::deviceOnline, this,
+            [this](const QList<DeviceInfoPointer> &infoList) {
+                const auto rec = RememberedConnection::load();
+                for (const auto &info : infoList) {
+                    if (info && info->connectStatus() != DeviceInfo::Offline
+                        && rec.isServerOf(info->ipAddress())) {
+                        autoConnector->onPeerOnline();
+                        break;
+                    }
+                }
+            });
+
+    const auto rec = RememberedConnection::load();
+    if (rec.role == RememberedConnection::Server) {
+        LOG << "Remembered as server of " << rec.ip.toStdString() << ", start auto connect";
+        autoConnector->setRetryInterval(rec.retryInterval);
+        autoConnector->start();
+    }
+}
+
+bool ShareHelperPrivate::canAutoConnect() const
+{
+    if (targetDeviceInfo && targetDeviceInfo->connectStatus() == DeviceInfo::Connected)
+        return false;
+
+    auto mgr = ShareCooperationServiceManager::instance();
+    if ((mgr->server() && mgr->server()->isRunning()) || (mgr->client() && mgr->client()->isRunning()))
+        return false;
+
+    // A request (manual or automatic) is still waiting for its answer.
+    if (confirmTimer.isActive())
+        return false;
+
+    // Someone else's request is being shown to the local user.
+    if (isRecvMode && !isReplied && recvRequestAt.isValid() && recvRequestAt.elapsed() < IncomingRequestMs)
+        return false;
+
+    return true;
+}
+
+void ShareHelperPrivate::autoConnect()
+{
+    const auto rec = RememberedConnection::load();
+    if (rec.role != RememberedConnection::Server) {
+        autoConnector->stop();
+        return;
+    }
+
+    auto info = DiscoverController::instance()->findDeviceByIP(rec.ip);
+    if (!info) {
+        // Not discovered yet (e.g. right after boot), build it from the record.
+        info = DeviceInfoPointer(new DeviceInfo(rec.ip, rec.deviceName));
+    }
+
+    LOG << "Auto connect request to: " << rec.ip.toStdString();
+    silent = true;
+    q->connectToDevice(info);
+}
+
+void ShareHelperPrivate::refreshAutoConnectState()
+{
+    const auto st = autoConnector ? autoConnector->state() : AutoConnector::Idle;
+    RememberedConnection::setAutoConnecting(st == AutoConnector::Waiting || st == AutoConnector::Requesting);
+
+    const auto rec = RememberedConnection::load();
+    if (!rec.isValid())
+        return;
+    auto info = DiscoverController::instance()->findDeviceByIP(rec.ip);
+    if (info)
+        DiscoverController::instance()->updateDeviceState({ info });
+}
+
+void ShareHelperPrivate::saveRemembered(int role, const QString &ip, const QString &name, const QString &print)
+{
+    // load() keeps the user's retryInterval.
+    RememberedConnection rec = RememberedConnection::load();
+    rec.role = static_cast<RememberedConnection::Role>(role);
+    rec.ip = ip;
+    rec.deviceName = name;
+    rec.fingerprint = print;
+    RememberedConnection::save(rec);
+
+    if (rec.role != RememberedConnection::Server && autoConnector)
+        autoConnector->stop();
+    refreshAutoConnectState();
+}
+
+void ShareHelperPrivate::resetSession()
+{
+    barrierReadyTimer.stop();
+    autoAcceptGuard.stop();
+    NetworkUtil::instance()->stopTunnels();
+    NetworkUtil::instance()->setTunnelPeer(QString());
+    tunnelPort = 0;
+    useTunnel = false;
+    ShareCooperationServiceManager::instance()->stop();
+
+    if (targetDeviceInfo) {
+        targetDeviceInfo->setConnectStatus(DeviceInfo::Connectable);
+        DiscoverController::instance()->updateDeviceState({ DeviceInfoPointer::create(*targetDeviceInfo.data()) });
+    }
+
+    // 清空后端Comshare状态
+#ifdef ENABLE_COMPAT
+    NetworkUtil::instance()->updateCooperationStatus(0);   // 0 = CURRENT_STATUS_DISCONNECT
+#endif
+
+    targetDeviceInfo.reset();
+}
+
+void ShareHelperPrivate::showFailPage(const QString &title, const QString &msg, bool retry)
+{
+    if (silent) {
+        DLOG << "Silent auto connect, skip fail page:" << msg.toStdString();
+        return;
+    }
+    taskDialog()->switchFailPage(title, msg, retry);
+    taskDialog()->show();
 }
 
 void ShareHelperPrivate::onAppAttributeChanged(const QString &group, const QString &key, const QVariant &value)
@@ -211,11 +384,17 @@ void ShareHelperPrivate::onActionTriggered(const QString &action)
     isTimeout = false;
     confirmTimer.stop();
 
+    if (action == NotifyAlwaysAction) {
+        // Only offered when the request carries a fingerprint, see notifyConnectRequest.
+        LOG << "Always accept, remember server: " << senderDeviceIp.toStdString();
+        saveRemembered(RememberedConnection::Client, senderDeviceIp, targetDevName, recvServerPrint);
+    }
+
     if (action == NotifyRejectAction) {
         DLOG << "Action is NotifyRejectAction";
         NetworkUtil::instance()->replyShareRequest(false, selfFingerPrint, senderDeviceIp);
-    } else if (action == NotifyAcceptAction) {
-        DLOG << "Action is NotifyAcceptAction";
+    } else if (action == NotifyAcceptAction || action == NotifyAlwaysAction) {
+        DLOG << "Action is accept:" << action.toStdString();
         NetworkUtil::instance()->replyShareRequest(true, selfFingerPrint, senderDeviceIp, true);
 
         auto client = ShareCooperationServiceManager::instance()->client();
@@ -321,8 +500,20 @@ void ShareHelper::registConnectBtn()
                                  { "clicked-callback", QVariant::fromValue(clickedCb) },
                                  { "visible-callback", QVariant::fromValue(visibleCb) } };
 
+    QVariantMap ForgetInfo { { "id", ForgetButtonId },
+                             { "description", tr("Forget this connection") },
+                             { "icon-name", Kforget },
+                             { "location", 4 },
+                             { "button-style", 0 },
+                             { "clicked-callback", QVariant::fromValue(clickedCb) },
+                             { "visible-callback", QVariant::fromValue(visibleCb) } };
+
     CooperationUtil::instance()->registerDeviceOperation(ConnectInfo);
     CooperationUtil::instance()->registerDeviceOperation(DisconnectInfo);
+    CooperationUtil::instance()->registerDeviceOperation(ForgetInfo);
+
+    // Only the full cooperation mode registers the buttons, so start here.
+    d->initAutoConnect();
 }
 
 void ShareHelper::connectToDevice(const DeviceInfoPointer info)
@@ -332,10 +523,9 @@ void ShareHelper::connectToDevice(const DeviceInfoPointer info)
     if (d->targetDeviceInfo && d->targetDeviceInfo->connectStatus() == DeviceInfo::Connected) {
         WLOG << "Already connected to another device:" << d->targetDeviceInfo->deviceName().toStdString();
         static QString title(tr("Unable to collaborate to \"%1\""));
-        d->taskDialog()->switchFailPage(title.arg(CommonUitls::elidedText(info->deviceName(), Qt::ElideMiddle, 15)),
-                                        tr("You are connecting to another device"),
-                                        false);
-        d->taskDialog()->show();
+        d->showFailPage(title.arg(CommonUitls::elidedText(info->deviceName(), Qt::ElideMiddle, 15)),
+                        tr("You are connecting to another device"),
+                        false);
         return;
     }
     DeviceInfoPointer selfinfo = DiscoverController::selfInfo();
@@ -354,7 +544,11 @@ void ShareHelper::connectToDevice(const DeviceInfoPointer info)
 
     static QString title(tr("Requesting collaborate to \"%1\""));
     d->taskDialog()->switchWaitPage(title.arg(CommonUitls::elidedText(d->targetDevName, Qt::ElideMiddle, 15)));
-    d->taskDialog()->show();
+    // Checked by default for a remembered peer, also when it is remembered as
+    // our server, so that both ends do not end up as clients.
+    d->taskDialog()->setRememberChecked(RememberedConnection::load().isRemembered(info->ipAddress()));
+    if (!d->silent)
+        d->taskDialog()->show();
     d->confirmTimer.start();
 
     DLOG << "Initiating share application to:" << info->ipAddress().toStdString();
@@ -365,45 +559,41 @@ void ShareHelper::disconnectToDevice(const DeviceInfoPointer info)
 {
     NetworkUtil::instance()->sendDisconnectShareEvents(info->ipAddress());
 
-    d->barrierReadyTimer.stop();
-    NetworkUtil::instance()->stopTunnels();
-    NetworkUtil::instance()->setTunnelPeer(QString());
-    d->tunnelPort = 0;
-    d->useTunnel = false;
+    // The targetDeviceInfo can be null
+    const QString name = d->targetDeviceInfo ? d->targetDeviceInfo->deviceName() : info->deviceName();
+    if (rememberedServer(info->ipAddress()))
+        d->autoConnector->onLocalDisconnected();
 
     DLOG << "Stopping cooperation service";
-    ShareCooperationServiceManager::instance()->stop();
-
-    // The targetDeviceInfo can be null
-    if (d->targetDeviceInfo.isNull()) {
-        DLOG << "Creating new target device info";
-        d->targetDeviceInfo = DeviceInfoPointer::create(*info.data());
-    }
-
-    DLOG << "Updating device connection status to Connectable";
     info->setConnectStatus(DeviceInfo::Connectable);
-    d->targetDeviceInfo->setConnectStatus(DeviceInfo::Connectable);
-    DiscoverController::instance()->updateDeviceState({ DeviceInfoPointer::create(*d->targetDeviceInfo.data()) });
-
-    // 清空后端Comshare状态
-#ifdef ENABLE_COMPAT
-    NetworkUtil::instance()->updateCooperationStatus(0);  // 0 = CURRENT_STATUS_DISCONNECT
-#endif
+    if (d->targetDeviceInfo.isNull())
+        d->targetDeviceInfo = DeviceInfoPointer::create(*info.data());
+    d->resetSession();
 
     static QString body(tr("Coordination with \"%1\" has ended"));
-    d->notifyMessage(body.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)), {}, 3 * 1000);
+    d->notifyMessage(body.arg(CommonUitls::elidedText(name, Qt::ElideMiddle, 15)), {}, 3 * 1000);
     DLOG << "Disconnection completed";
 }
 
 void ShareHelper::buttonClicked(const QString &id, const DeviceInfoPointer info)
 {
+    auto self = ShareHelper::instance();
     if (id == ConnectButtonId) {
-        ShareHelper::instance()->connectToDevice(info);
+        self->d->silent = false;
+        self->connectToDevice(info);
         return;
     }
 
     if (id == DisconnectButtonId) {
-        ShareHelper::instance()->disconnectToDevice(info);
+        self->disconnectToDevice(info);
+        return;
+    }
+
+    if (id == ForgetButtonId) {
+        LOG << "Forget remembered connection: " << info->ipAddress().toStdString();
+        RememberedConnection::clear();
+        self->d->autoConnector->stop();
+        DiscoverController::instance()->updateDeviceState({ info });
         return;
     }
 }
@@ -418,6 +608,9 @@ bool ShareHelper::buttonVisible(const QString &id, const DeviceInfoPointer info)
 
     if (id == DisconnectButtonId && info->connectStatus() == DeviceInfo::ConnectStatus::Connected)
         return true;
+
+    if (id == ForgetButtonId)
+        return RememberedConnection::load().isRemembered(info->ipAddress());
 
     return false;
 }
@@ -450,9 +643,18 @@ void ShareHelper::notifyConnectRequest(const QString &info)
         return;
     }
 
+    // Both ends are requesting at the same time: give up ours (design 5.4).
+    if (d->autoConnector && d->autoConnector->state() == AutoConnector::Requesting) {
+        LOG << "Incoming request while auto connecting, cancel our request";
+        d->cancelShareApply();
+        d->autoConnector->stop();
+    }
+
     d->isReplied = false;
     d->isTimeout = false;
     d->isRecvMode = true;
+    d->recvRequestAt.start();
+    d->autoAcceptGuard.stop();
     d->senderDeviceIp.clear();
     d->peerSupportsTunnel = false;
     d->tunnelPort = 0;
@@ -489,7 +691,21 @@ void ShareHelper::notifyConnectRequest(const QString &info)
     }
     DLOG << "Peer supports tunnel:" << d->peerSupportsTunnel;
 
+    // Skip the confirmation only for the server the local user chose to
+    // always accept. Without peripheral sharing the session would be useless.
+    const bool shareOn = CooperationUtil::deviceInfo().value(AppSettings::PeripheralShareKey).toBool();
+    if (shareOn && RememberedConnection::load().allowAutoAccept(d->senderDeviceIp, d->recvServerPrint)) {
+        LOG << "Auto accepted remembered device: " << d->senderDeviceIp.toStdString();
+        d->onActionTriggered(NotifyAcceptAction);
+        // Roll back if the barrier TLS handshake does not complete.
+        d->autoAcceptGuard.start();
+        return;
+    }
+
 #ifdef __linux__
+    // Remembering needs the fingerprint, old peers do not send it.
+    if (!d->recvServerPrint.isEmpty())
+        actions << NotifyAlwaysAction << tr("Always accept");
     d->notifyMessage(body.arg(CommonUitls::elidedText(d->targetDevName, Qt::ElideMiddle, 15)), actions, 10 * 1000);
 #else
     DLOG << "Showing confirmation dialog";
@@ -509,16 +725,20 @@ void ShareHelper::handleConnectResult(int result, const QString &clientprint)
         return;
     }
 
+    // Results of a request to the remembered server peer drive the auto connector.
+    const bool autoTarget = rememberedServer(d->targetDeviceInfo->ipAddress());
+
     switch (result) {
     case SHARE_CONNECT_UNABLE: {
         WLOG << "Unable to connect to device";
+        if (autoTarget)
+            d->autoConnector->onUnreachable();
         DLOG << "Connection result: SHARE_CONNECT_UNABLE";
         static QString title(tr("Unable to collaborate to \"%1\""));
         static QString msg(tr("Connect to \"%1\" failed"));
-        d->taskDialog()->switchFailPage(title.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)),
-                                        msg.arg(CommonUitls::elidedText(d->targetDeviceInfo->ipAddress(), Qt::ElideMiddle, 15)),
-                                        false);
-        d->taskDialog()->show();
+        d->showFailPage(title.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)),
+                        msg.arg(CommonUitls::elidedText(d->targetDeviceInfo->ipAddress(), Qt::ElideMiddle, 15)),
+                        false);
         d->targetDeviceInfo.reset();
     } break;
     case SHARE_CONNECT_COMFIRM: {
@@ -543,10 +763,25 @@ void ShareHelper::handleConnectResult(int result, const QString &clientprint)
             DLOG << "Failed to start barrier server";
             static QString title(tr("Unable to collaborate"));
             static QString msg(tr("Failed to run process!"));
-            d->taskDialog()->switchFailPage(title, msg, false);
-            d->taskDialog()->show();
+            d->showFailPage(title, msg, false);
             d->targetDeviceInfo.reset();
+            if (autoTarget)
+                d->autoConnector->onUnreachable();
             return;
+        }
+
+        // Remember only after the barrier server really started.
+        if (d->taskDialog()->isRememberChecked()) {
+            d->saveRemembered(RememberedConnection::Server, d->targetDeviceInfo->ipAddress(),
+                              d->targetDeviceInfo->deviceName(), clientprint);
+        }
+        if (rememberedServer(d->targetDeviceInfo->ipAddress())) {
+            // A manual connection resumes a paused auto connector.
+            if (d->autoConnector->state() == AutoConnector::Idle) {
+                d->autoConnector->setRetryInterval(RememberedConnection::load().retryInterval);
+                d->autoConnector->start();
+            }
+            d->autoConnector->onConnected();
         }
 
         // Tell the peer that the barrier server is up. It will probe the port
@@ -579,28 +814,32 @@ void ShareHelper::handleConnectResult(int result, const QString &clientprint)
 #endif
 
         static QString body(tr("Connection successful, coordinating with  \"%1\""));
-        d->notifyMessage(body.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)), {}, 3 * 1000);
+        // A silent reconnect after an outage is announced by AutoConnector::reconnected.
+        if (!d->silent)
+            d->notifyMessage(body.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)), {}, 3 * 1000);
         d->taskDialog()->close();
         DLOG << "Connection established successfully";
     } break;
     case SHARE_CONNECT_REFUSE: {
         DLOG << "Connection result: SHARE_CONNECT_REFUSE";
+        if (autoTarget)
+            d->autoConnector->onRefused();
         static QString title(tr("Unable to collaborate to \"%1\""));
         static QString msg(tr("\"%1\" has rejected your request for collaboration"));
-        d->taskDialog()->switchFailPage(title.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)),
-                                        msg.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)),
-                                        false);
-        d->taskDialog()->show();
+        d->showFailPage(title.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)),
+                        msg.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)),
+                        false);
         d->targetDeviceInfo.reset();
     } break;
     case SHARE_CONNECT_ERR_CONNECTED: {
         DLOG << "Connection result: SHARE_CONNECT_ERR_CONNECTED";
+        if (autoTarget)
+            d->autoConnector->onUnreachable();
         static QString title(tr("Unable to collaborate to \"%1\""));
         static QString msg(tr("\"%1\" is connecting with other devices"));
-        d->taskDialog()->switchFailPage(title.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)),
-                                        msg.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)),
-                                        false);
-        d->taskDialog()->show();
+        d->showFailPage(title.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)),
+                        msg.arg(CommonUitls::elidedText(d->targetDeviceInfo->deviceName(), Qt::ElideMiddle, 15)),
+                        false);
         d->targetDeviceInfo.reset();
     } break;
     default:
@@ -783,26 +1022,15 @@ void ShareHelper::handleDisConnectResult(const QString &devName)
         return;
     }
 
+    // The peer stopped on purpose, do not reconnect behind its back.
+    if (rememberedServer(d->targetDeviceInfo->ipAddress()))
+        d->autoConnector->onPeerDisconnected();
+
     DLOG << "Stopping cooperation service";
-    d->barrierReadyTimer.stop();
-    NetworkUtil::instance()->stopTunnels();
-    NetworkUtil::instance()->setTunnelPeer(QString());
-    d->tunnelPort = 0;
-    d->useTunnel = false;
-    ShareCooperationServiceManager::instance()->stop();
+    d->resetSession();
 
     static QString body(tr("Coordination with \"%1\" has ended"));
     d->notifyMessage(body.arg(CommonUitls::elidedText(devName, Qt::ElideMiddle, 15)), {}, 3 * 1000);
-
-    d->targetDeviceInfo->setConnectStatus(DeviceInfo::Connectable);
-    DiscoverController::instance()->updateDeviceState({ DeviceInfoPointer::create(*d->targetDeviceInfo.data()) });
-
-    // 清空后端Comshare状态
-#ifdef ENABLE_COMPAT
-    NetworkUtil::instance()->updateCooperationStatus(0);  // 0 = CURRENT_STATUS_DISCONNECT
-#endif
-
-    d->targetDeviceInfo.reset();
     DLOG << "Disconnection completed";
 }
 
@@ -820,7 +1048,10 @@ void ShareHelper::onVerifyTimeout()
         static QString body(tr("The connection request sent to you by \"%1\" was interrupted due to a timeout"));
         d->notifyMessage(body.arg(CommonUitls::elidedText(d->targetDevName, Qt::ElideMiddle, 15)), {}, 3 * 1000);
     } else {
-        if (!d->taskDialog()->isVisible() || d->isReplied) {
+        if (!d->isReplied && d->targetDeviceInfo && rememberedServer(d->targetDeviceInfo->ipAddress()))
+            d->autoConnector->onNoResponse();
+
+        if (d->silent || !d->taskDialog()->isVisible() || d->isReplied) {
             DLOG << "Dialog not visible or already replied, ignoring timeout";
             return;
         }
@@ -886,10 +1117,18 @@ void ShareHelper::onShareExcepted(int type, const QString &remote)
     switch (type) {
     case EX_NETWORK_PINGOUT: {
         DLOG << "Exception type: EX_NETWORK_PINGOUT";
-        d->barrierReadyTimer.stop();
-        NetworkUtil::instance()->stopTunnels();
-        NetworkUtil::instance()->setTunnelPeer(QString());
-        d->tunnelPort = 0;
+        const QString ip = d->targetDeviceInfo->ipAddress();
+        // Clean up both ends so that the reconnect is not rejected as busy.
+        d->resetSession();
+
+        if (RememberedConnection::load().isRemembered(ip)) {
+            // The remembered session recovers by itself, no dialog.
+            WLOG << "Remembered session lost: " << ip.toStdString();
+            if (rememberedServer(ip))
+                d->autoConnector->onNetworkLost();
+            break;
+        }
+
         static QString title(tr("Network exception"));
         static QString msg(tr("Please check the network \"%1\""));
 
@@ -953,6 +1192,7 @@ bool ShareHelper::switchPeripheralShared(bool on)
 
     DLOG << "Stopping barrier";
     d->barrierReadyTimer.stop();
+    d->autoAcceptGuard.stop();
     client->stopBarrier();
     NetworkUtil::instance()->stopTunnels();
     d->tunnelPort = 0;

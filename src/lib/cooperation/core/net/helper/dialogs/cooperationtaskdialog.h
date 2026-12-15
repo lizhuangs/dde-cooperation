@@ -9,6 +9,8 @@
 
 #include <QStackedLayout>
 
+class QCheckBox;
+
 namespace cooperation_core {
 
 class CooperationTaskDialog : public CooperationDialog
@@ -21,6 +23,10 @@ public:
     void switchFailPage(const QString &title, const QString &msg, bool retry);
     void switchConfirmPage(const QString &title, const QString &msg);
     void switchInfomationPage(const QString &title, const QString &msg);
+
+    // "Remember this connection" option on the wait page.
+    void setRememberChecked(bool checked);
+    bool isRememberChecked() const;
 
 Q_SIGNALS:
     void waitCanceled();
@@ -43,6 +49,7 @@ private:
     CooperationLabel *confirmMsgLabel { nullptr };
     CooperationLabel *infoLabel { nullptr };
     CooperationSuggestButton *retryBtn { nullptr };
+    QCheckBox *rememberBox { nullptr };
 };
 
 }   // namespace cooperation_core
