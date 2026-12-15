@@ -28,6 +28,10 @@
 #include "lib/cooperation/core/utils/cooperationutil.h"
 #include "lib/cooperation/core/share/sharecooperationservicemanager.h"
 #include "stub.h"
+#include "lib/cooperation/core/share/sharecooperationservice.h"
+#include "lib/cooperation/core/utils/rememberedconnection.h"
+#include "lib/cooperation/core/net/helper/autoconnector.h"
+#include <sslcertconf.h>
 
 using cooperation_core::DeviceInfo;
 using cooperation_core::ShareHelper;
@@ -48,7 +52,7 @@ static void stub_scs_stop(ShareCooperationServiceManager *) {}
 static void stub_updateDeviceState(DiscoverController *, const DeviceInfoPointer) {}
 static void stub_replyShareRequest(NetworkUtil *, bool, const QString &, const QString &, bool) {}
 static void stub_tryShareApply(NetworkUtil *, const QString &, const QString &) {}
-static void stub_sendDisconnectShareEvents(NetworkUtil *, const QString &) {}
+static void stub_sendDisconnectShareEvents(NetworkUtil *, const QString &, bool) {}
 static void stub_replyShareRequestBusy(NetworkUtil *, const QString &) {}
 static bool stub_isCurrentlyCooperating(NetworkUtil *) { return false; }
 static bool stub_isCurrentlyCooperating_true(NetworkUtil *) { return true; }
@@ -534,4 +538,85 @@ TEST_F(ShareHelperTest, OnVerifyTimeoutSendModeReplied)
     helper->d->isRecvMode = false;
     helper->d->isReplied = true;
     EXPECT_NO_FATAL_FAILURE(helper->onVerifyTimeout());
+}
+
+// ===== 记住的被控端退出(注销/关机) → 继续等待, 并常驻 barriers =====
+
+using cooperation_core::RememberedConnection;
+using cooperation_core::AutoConnector;
+
+static bool g_quitFlag = false;
+static void stub_sendDisconnectCapture(NetworkUtil *, const QString &, bool quitting) { g_quitFlag = quitting; }
+static bool stub_restartBarrier(ShareCooperationService *) { return true; }
+static void stub_stopBarrier(ShareCooperationService *) {}
+static bool stub_isRunning_false(ShareCooperationService *) { return false; }
+static void stub_writeTrustPrint(SslCertConf *, bool, const std::string &) {}
+
+struct StandbyStubScope : ShareHelperStubScope {
+    Stub standby;
+    StandbyStubScope()
+    {
+        standby.set(ADDR(ShareCooperationService, restartBarrier), stub_restartBarrier);
+        standby.set(ADDR(ShareCooperationService, stopBarrier), stub_stopBarrier);
+        standby.set(ADDR(ShareCooperationService, isRunning), stub_isRunning_false);
+        standby.set(ADDR(SslCertConf, writeTrustPrint), stub_writeTrustPrint);
+    }
+};
+
+static void rememberServerOf(ShareHelper *helper, const QString &ip)
+{
+    // Only registConnectBtn() creates the connector in the app.
+    if (!helper->d->autoConnector)
+        helper->d->initAutoConnect();
+    RememberedConnection rec;
+    rec.role = RememberedConnection::Server;
+    rec.ip = ip;
+    rec.deviceName = QStringLiteral("peer");
+    rec.fingerprint = QStringLiteral("v2:sha256:abc");
+    RememberedConnection::save(rec);
+}
+
+TEST_F(ShareHelperTest, StopCooperationSendsQuitFlag)
+{
+    ShareHelperStubScope s;
+    Stub capture;
+    capture.set(ADDR(NetworkUtil, sendDisconnectShareEvents), stub_sendDisconnectCapture);
+    g_quitFlag = false;
+    helper->d->targetDeviceInfo = makeConnectedDev("10.0.0.40", "dev40");
+    helper->d->stopCooperation();
+    EXPECT_TRUE(g_quitFlag);
+    EXPECT_TRUE(helper->d->targetDeviceInfo.isNull());
+}
+
+TEST_F(ShareHelperTest, HandlePeerQuitRememberedKeepsWaiting)
+{
+    StandbyStubScope s;
+    rememberServerOf(helper, "10.0.0.41");
+    helper->d->autoConnector->start();
+    helper->d->autoConnector->onConnected();
+    helper->d->targetDeviceInfo = makeConnectedDev("10.0.0.41", "dev41");
+
+    helper->handlePeerQuit("10.0.0.41", "dev41");
+
+    EXPECT_TRUE(helper->d->targetDeviceInfo.isNull());
+    EXPECT_EQ(helper->d->autoConnector->state(), AutoConnector::Waiting);
+    EXPECT_TRUE(helper->d->standbyServer);
+
+    helper->d->autoConnector->stop();
+    EXPECT_FALSE(helper->d->standbyServer);
+    RememberedConnection::clear();
+}
+
+TEST_F(ShareHelperTest, StandbyServerStartsWhileWaiting)
+{
+    StandbyStubScope s;
+    rememberServerOf(helper, "10.0.0.42");
+    helper->d->targetDeviceInfo.reset();
+    helper->d->autoConnector->start();
+    EXPECT_TRUE(helper->d->standbyServer);
+
+    helper->d->autoConnector->onConnected();
+    EXPECT_FALSE(helper->d->standbyServer);
+    helper->d->autoConnector->stop();
+    RememberedConnection::clear();
 }

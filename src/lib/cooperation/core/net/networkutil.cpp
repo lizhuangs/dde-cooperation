@@ -210,10 +210,19 @@ NetworkUtilPrivate::NetworkUtilPrivate(NetworkUtil *qq)
             req.from_json(json_value);
             res.flag = DO_DONE;
             *res_msg = res.as_json().serialize();
-            q->metaObject()->invokeMethod(ShareHelper::instance(),
-                                          "handleDisConnectResult",
-                                          Qt::QueuedConnection,
-                                          Q_ARG(QString, QString(req.host.c_str())));
+            if (req.flag == ASK_QUIET) {
+                // The peer app is exiting (logout/shutdown), not stopped by its user.
+                q->metaObject()->invokeMethod(ShareHelper::instance(),
+                                              "handlePeerQuit",
+                                              Qt::QueuedConnection,
+                                              Q_ARG(QString, QString(req.host.c_str())),
+                                              Q_ARG(QString, QString(req.nick.c_str())));
+            } else {
+                q->metaObject()->invokeMethod(ShareHelper::instance(),
+                                              "handleDisConnectResult",
+                                              Qt::QueuedConnection,
+                                              Q_ARG(QString, QString(req.host.c_str())));
+            }
         }
             return true;
         case APPLY_CANCELED: {
@@ -907,7 +916,7 @@ void NetworkUtil::sendShareApply(const QString &ip, bool compat)
     }
 }
 
-void NetworkUtil::sendDisconnectShareEvents(const QString &ip)
+void NetworkUtil::sendDisconnectShareEvents(const QString &ip, bool quitting)
 {
     DLOG << "Sending disconnect share events for IP:" << ip.toStdString();
     DeviceInfoPointer selfinfo = DiscoverController::selfInfo();
@@ -915,7 +924,8 @@ void NetworkUtil::sendDisconnectShareEvents(const QString &ip)
         DLOG << "IP matches confirmTargetAddress, sending RPC request";
         // session connect and then send rpc request
         ApplyMessage msg;
-        msg.flag = ASK_NEEDCONFIRM;
+        // Older peers ignore the flag and handle it as a normal stop.
+        msg.flag = quitting ? ASK_QUIET : ASK_NEEDCONFIRM;
         msg.nick = selfinfo->deviceName().toStdString();
         msg.host = CooperationUtil::localIPAddress().toStdString();
         QString jsonMsg = msg.as_json().serialize().c_str();

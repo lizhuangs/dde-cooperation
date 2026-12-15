@@ -42,7 +42,8 @@ public:
     //Keymouse sharing
     void tryShareApply(const QString &ip, const QString &selfprint);
     void sendShareApply(const QString &ip, bool compat);
-    void sendDisconnectShareEvents(const QString &ip);
+    // quitting: the app is exiting (logout/shutdown), not a manual stop
+    void sendDisconnectShareEvents(const QString &ip, bool quitting = false);
     void replyShareRequest(bool agree, const QString &selfprint, const QString &targetIp,
                            bool tunnelSupported = false);
     void replyShareRequestBusy(const QString &targetIp);

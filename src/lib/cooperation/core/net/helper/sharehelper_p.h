@@ -40,6 +40,10 @@ public:
     // remembered connection
     void initAutoConnect();
     bool canAutoConnect() const;
+    // Keep barriers listening while waiting for the remembered client, so it
+    // can connect before its user logs in (e.g. from the login screen).
+    void updateStandbyServer();
+    bool standbyServer { false };
     void autoConnect();
     void refreshAutoConnectState();
     void saveRemembered(int role, const QString &ip, const QString &name, const QString &print);
