@@ -87,14 +87,14 @@ XWindowsClipboard::XWindowsClipboard(IXWindowsImpl* impl, Display* display,
     }
 
     // add converters, most desired first
-    m_converters.push_back(new XWindowsClipboardHTMLConverter(m_display,
-                                "text/html"));
-    m_converters.push_back(new XWindowsClipboardHTMLConverter(m_display,
-                                "application/x-moz-nativehtml"));
     // Image converters - PNG/JPEG first (more efficient), then BMP
     m_converters.push_back(new XWindowsClipboardImageConverter(m_display, "image/png"));
     m_converters.push_back(new XWindowsClipboardImageConverter(m_display, "image/jpeg"));
     m_converters.push_back(new XWindowsClipboardImageConverter(m_display, "image/bmp"));
+    m_converters.push_back(new XWindowsClipboardHTMLConverter(m_display,
+                                "text/html"));
+    m_converters.push_back(new XWindowsClipboardHTMLConverter(m_display,
+                                "application/x-moz-nativehtml"));
     m_converters.push_back(new XWindowsClipboardUTF8Converter(m_display,
                                 "text/plain;charset=UTF-8"));
     m_converters.push_back(new XWindowsClipboardUTF8Converter(m_display,
@@ -198,8 +198,10 @@ XWindowsClipboard::addSimpleRequest(Window requestor,
             if (m_added[clipboardFormat]) {
                 try {
                     data   = converter->fromIClipboard(m_data[clipboardFormat]);
-                    format = converter->getDataSize();
-                    type   = converter->getAtom();
+                    if (clipboardFormat != IClipboard::kBitmap || !data.empty()) {
+                        format = converter->getDataSize();
+                        type   = converter->getAtom();
+                    }
                 }
                 catch (...) {
                     // ignore -- cannot convert
@@ -536,6 +538,7 @@ XWindowsClipboard::icccmFillCache()
     const UInt32 numTargets = data.size() / sizeof(Atom);
     LOG((CLOG_DEBUG "  available targets: %s", XWindowsUtil::atomsToString(m_display, targets, numTargets).c_str()));
 
+    std::string imageData;
     // try each converter in order (because they're in order of
     // preference).
     for (ConverterList::const_iterator index = m_converters.begin();
@@ -575,11 +578,18 @@ XWindowsClipboard::icccmFillCache()
 
         // add to clipboard and note we've done it
         IClipboard::EFormat format = converter->getFormat();
+        // 部分剪贴板所有者对文本请求也返回原图，避免把二进制图片发布成文本。
+        if (!imageData.empty() && imageData == targetData) {
+            continue;
+        }
         std::string converted = converter->toIClipboard(targetData);
         if (!converted.empty()) {
             if (converted.size() > kMaxClipboardSize) {
                 LOG((CLOG_DEBUG1 "image too large (%zu bytes), skipping", converted.size()));
                 continue;
+            }
+            if (format == IClipboard::kBitmap) {
+                imageData.swap(targetData);
             }
             m_data[format]  = converted;
             m_added[format] = true;
