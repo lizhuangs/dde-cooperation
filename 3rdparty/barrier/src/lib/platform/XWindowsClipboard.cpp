@@ -31,6 +31,7 @@
 #include "base/Stopwatch.h"
 #include "common/stdvector.h"
 
+#include <poll.h>
 #include <cstdio>
 #include <cstring>
 #include <X11/Xatom.h>
@@ -1353,36 +1354,24 @@ XWindowsClipboard::CICCCMGetClipboard::readClipboard(Display* display,
     std::vector<XEvent> events;
     Stopwatch timeout(false);    // timer not stopped, not triggered
     static const double s_timeout = 0.25;    // FIXME -- is this too short?
-    bool noWait = false;
+    pollfd connection{ConnectionNumber(display), POLLIN, 0};
     while (!m_done && !m_failed) {
-        // fail if timeout has expired
-        if (timeout.getTime() >= s_timeout) {
+        const double remaining = s_timeout - timeout.getTime();
+        if (remaining <= 0) {
             m_failed = true;
             break;
         }
-
-        // process events if any otherwise sleep
-        if (noWait || XPending(display) > 0) {
-            while (!m_done && !m_failed && (noWait || XPending(display) > 0)) {
-                XNextEvent(display, &xevent);
-                if (!processEvent(display, &xevent)) {
-                    // not processed so save it
-                    events.push_back(xevent);
-                }
-                else {
-                    // reset timer since we've made some progress
-                    timeout.reset();
-
-                    // don't sleep anymore, just block waiting for events.
-                    // we're assuming here that the clipboard owner will
-                    // complete the protocol correctly.  if we continue to
-                    // sleep we'll get very bad performance.
-                    noWait = true;
-                }
-            }
+        // 分块传输期间也保留超时，避免剪贴板所有者退出后一直阻塞。
+        if (XPending(display) == 0) {
+            poll(&connection, 1, static_cast<int>(remaining * 1000) + 1);
+            continue;
+        }
+        XNextEvent(display, &xevent);
+        if (processEvent(display, &xevent)) {
+            timeout.reset();
         }
         else {
-            ARCH->sleep(0.01);
+            events.push_back(xevent);
         }
     }
 
@@ -1463,15 +1452,9 @@ XWindowsClipboard::CICCCMGetClipboard::processEvent(
         return true;
     }
 
-    // note if incremental.  if we're already incremental then the
-    // selection owner is busted.  if the INCR property has no size
-    // then the selection owner is busted.
+    // xclip 等程序可能省略 INCR 长度提示，按结束块判断传输完成。
     if (target == m_atomIncr) {
         if (m_incr) {
-            m_failed = true;
-            m_error  = true;
-        }
-        else if (m_data->size() == oldSize) {
             m_failed = true;
             m_error  = true;
         }
