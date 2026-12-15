@@ -179,7 +179,13 @@ void ShareHelperPrivate::stopCooperation()
     NetworkUtil::instance()->setTunnelPeer(QString());
     tunnelPort = 0;
     if (targetDeviceInfo && targetDeviceInfo->connectStatus() == DeviceInfo::Connected) {
-        q->disconnectToDevice(targetDeviceInfo);
+        // Exiting (logout/shutdown) is not a manual stop, the remembered peer keeps waiting.
+        NetworkUtil::instance()->sendDisconnectShareEvents(targetDeviceInfo->ipAddress(), true);
+        resetSession();
+    }
+    if (standbyServer) {
+        ShareCooperationServiceManager::instance()->server()->stopBarrier();
+        standbyServer = false;
     }
     DLOG << "Cooperation stopped";
 }
@@ -191,7 +197,10 @@ void ShareHelperPrivate::initAutoConnect()
     acts.connect = [this] { autoConnect(); };
     autoConnector = new AutoConnector(acts, this);
 
-    connect(autoConnector, &AutoConnector::stateChanged, this, [this] { refreshAutoConnectState(); });
+    connect(autoConnector, &AutoConnector::stateChanged, this, [this] {
+        refreshAutoConnectState();
+        updateStandbyServer();
+    });
     connect(autoConnector, &AutoConnector::waitingTooLong, this, [this] {
         const auto rec = RememberedConnection::load();
         static QString body(tr("Waiting for \"%1\" to come online, will retry automatically"));
@@ -230,7 +239,9 @@ bool ShareHelperPrivate::canAutoConnect() const
         return false;
 
     auto mgr = ShareCooperationServiceManager::instance();
-    if ((mgr->server() && mgr->server()->isRunning()) || (mgr->client() && mgr->client()->isRunning()))
+    // The standby server is ours and does not block a new request.
+    if ((mgr->server() && mgr->server()->isRunning() && !standbyServer)
+        || (mgr->client() && mgr->client()->isRunning()))
         return false;
 
     // A request (manual or automatic) is still waiting for its answer.
@@ -242,6 +253,42 @@ bool ShareHelperPrivate::canAutoConnect() const
         return false;
 
     return true;
+}
+
+void ShareHelperPrivate::updateStandbyServer()
+{
+    auto server = ShareCooperationServiceManager::instance()->server();
+    const auto state = autoConnector ? autoConnector->state() : AutoConnector::Idle;
+
+    if (state == AutoConnector::Connected) {
+        // The real session owns the server from now on.
+        standbyServer = false;
+        return;
+    }
+    if (state == AutoConnector::Requesting)
+        return;
+
+    const auto rec = RememberedConnection::load();
+    const bool want = state == AutoConnector::Waiting && !targetDeviceInfo
+            && rec.role == RememberedConnection::Server && !rec.fingerprint.isEmpty();
+    if (!want) {
+        if (standbyServer && server->isRunning()) {
+            LOG << "Stop standby barrier server";
+            server->stopBarrier();
+        }
+        standbyServer = false;
+        return;
+    }
+    if (standbyServer && server->isRunning())
+        return;
+
+    // Same layout and trusted client as the remembered session, crypto always on.
+    DeviceInfoPointer peer(new DeviceInfo(rec.ip, rec.deviceName));
+    server->setServerConfig(DiscoverController::selfInfo(), peer);
+    server->setEnableCrypto(true);
+    SslCertConf::ins()->writeTrustPrint(false, rec.fingerprint.toStdString());
+    standbyServer = server->restartBarrier();
+    LOG << "Standby barrier server for " << rec.ip.toStdString() << (standbyServer ? " started" : " failed");
 }
 
 void ShareHelperPrivate::autoConnect()
@@ -1032,6 +1079,19 @@ void ShareHelper::handleDisConnectResult(const QString &devName)
     static QString body(tr("Coordination with \"%1\" has ended"));
     d->notifyMessage(body.arg(CommonUitls::elidedText(devName, Qt::ElideMiddle, 15)), {}, 3 * 1000);
     DLOG << "Disconnection completed";
+}
+
+void ShareHelper::handlePeerQuit(const QString &ip, const QString &devName)
+{
+    if (!d->autoConnector || !d->targetDeviceInfo || !rememberedServer(ip)) {
+        handleDisConnectResult(devName);
+        return;
+    }
+
+    // The remembered client logged out or shut down: wait for it to come back.
+    LOG << "Remembered peer quit: " << ip.toStdString();
+    d->resetSession();
+    d->autoConnector->onNetworkLost();
 }
 
 void ShareHelper::onVerifyTimeout()

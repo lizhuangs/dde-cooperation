@@ -32,6 +32,7 @@ public Q_SLOTS:
     void handleConnectResult(int result, const QString &clientprint = "");
     void handleBarrierReady(const QString &ip);
     void handleDisConnectResult(const QString &devName);
+    void handlePeerQuit(const QString &ip, const QString &devName);
     void handleCancelCooperApply();
     void handleNetworkDismiss(const QString &msg);
 
