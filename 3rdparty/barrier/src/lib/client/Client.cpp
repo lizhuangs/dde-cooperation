@@ -275,6 +275,8 @@ Client::leave()
 void
 Client::setClipboard(ClipboardID id, const IClipboard* clipboard)
 {
+    if (!m_enableClipboard)
+        return;
      m_screen->setClipboard(id, clipboard);
     m_ownClipboard[id]  = false;
     m_sentClipboard[id] = false;
@@ -283,6 +285,8 @@ Client::setClipboard(ClipboardID id, const IClipboard* clipboard)
 void
 Client::grabClipboard(ClipboardID id)
 {
+    if (!m_enableClipboard)
+        return;
     m_screen->grabClipboard(id);
     m_ownClipboard[id]  = false;
     m_sentClipboard[id] = false;
