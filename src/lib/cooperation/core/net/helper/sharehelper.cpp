@@ -213,8 +213,15 @@ void ShareHelperPrivate::initAutoConnect()
     connect(ShareCooperationServiceManager::instance()->server().data(), &ShareCooperationService::clientLeft,
             this, [this](const QString &ip) {
         // 登录界面退出时，尽快让桌面接管连接。
-        if (standbyServer && rememberedServer(ip) && autoConnector->state() == AutoConnector::Waiting)
-            autoConnector->start();
+        if (!standbyServer || !rememberedServer(ip)
+            || (autoConnector->state() != AutoConnector::Waiting && autoConnector->state() != AutoConnector::Requesting))
+            return;
+        // 登录前发出的静默请求可能仍在等待回复，不能沿用其目标状态和退避时间。
+        if (targetDeviceInfo && targetDeviceInfo->ipAddress() == ip && silent && !isRecvMode) {
+            confirmTimer.stop();
+            targetDeviceInfo.reset();
+        }
+        autoConnector->start();
     });
 
     connect(autoConnector, &AutoConnector::stateChanged, this, [this] {
@@ -264,7 +271,8 @@ bool ShareHelperPrivate::canAutoConnect() const
     if (standbyServer && GreeterConnection::instance().stateFor(RememberedConnection::load().ip)
             == GreeterConnection::Connected)
         return false;
-    if (targetDeviceInfo && targetDeviceInfo->connectStatus() == DeviceInfo::Connected)
+    if (targetDeviceInfo && targetDeviceInfo->connectStatus() == DeviceInfo::Connected
+        && !(standbyServer && silent && !isRecvMode && rememberedServer(targetDeviceInfo->ipAddress())))
         return false;
 
     auto mgr = ShareCooperationServiceManager::instance();
@@ -333,6 +341,8 @@ void ShareHelperPrivate::autoConnect()
     }
 
     auto info = DiscoverController::instance()->findDeviceByIP(rec.ip);
+    if (standbyServer && silent && !isRecvMode && targetDeviceInfo && rec.isServerOf(targetDeviceInfo->ipAddress()))
+        targetDeviceInfo.reset();
     if (!info) {
         // Not discovered yet (e.g. right after boot), build it from the record.
         info = DeviceInfoPointer(new DeviceInfo(rec.ip, rec.deviceName));
@@ -352,8 +362,15 @@ void ShareHelperPrivate::refreshAutoConnectState()
     if (!rec.isValid())
         return;
     auto info = DiscoverController::instance()->findDeviceByIP(rec.ip);
-    if (info)
+    if (info) {
+        // 发现缓存的共享标记不能作为桌面协商成功的依据。
+        if (RememberedConnection::autoConnecting() && rec.role == RememberedConnection::Server
+            && info->connectStatus() == DeviceInfo::Connected) {
+            info = DeviceInfoPointer::create(*info);
+            info->setConnectStatus(DeviceInfo::Offline);
+        }
         DiscoverController::instance()->updateDeviceState({ info });
+    }
 }
 
 void ShareHelperPrivate::saveRemembered(int role, const QString &ip, const QString &name, const QString &print)
@@ -615,6 +632,8 @@ void ShareHelper::connectToDevice(const DeviceInfoPointer info)
         ShareCooperationServiceManager::instance()->server()->setServerConfig(selfinfo, info);
 
     d->targetDeviceInfo = DeviceInfoPointer::create(*info.data());
+    if (d->targetDeviceInfo->connectStatus() == DeviceInfo::Connected)
+        d->targetDeviceInfo->setConnectStatus(DeviceInfo::Connectable);
     d->isRecvMode = false;
     d->isReplied = false;
     d->isTimeout = false;
@@ -1251,7 +1270,7 @@ int ShareHelper::selfSharing(const QString &shareIp)
             return 1;
         }
 
-        auto sharing =  (server && server->isRunning()) || (client && client->isRunning());
+        auto sharing = (server && !d->standbyServer && server->isRunning()) || (client && client->isRunning());
         DLOG << "Sharing status:" << sharing;
         return sharing ? 0 : 1;
     }

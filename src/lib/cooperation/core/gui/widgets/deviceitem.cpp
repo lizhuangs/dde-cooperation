@@ -215,15 +215,15 @@ void DeviceItem::setDeviceStatus(DeviceInfo::ConnectStatus status)
     // 只覆盖卡片显示，保留原始状态供桌面功能判断权限。
     const auto ip = devInfo->ipAddress();
     const auto greeter = GreeterConnection::instance().stateFor(ip);
-    if (status != DeviceInfo::Connected && greeter == GreeterConnection::Connected) {
+    if (greeter == GreeterConnection::Connected) {
         stateLabel->setState(DeviceInfo::Connected);
         iconLabel->setPixmap(QIcon::fromTheme(Kcomputer_connected).pixmap(52, 52));
         stateLabel->setText(tr("connected"));
         return;
     }
-    if (status != DeviceInfo::Connected && (greeter == GreeterConnection::Connecting
+    if (greeter == GreeterConnection::Connecting
         || (status == DeviceInfo::Connectable && RememberedConnection::autoConnecting()
-            && RememberedConnection::load().isServerOf(ip)))) {
+            && RememberedConnection::load().isServerOf(ip))) {
         stateLabel->setState(DeviceInfo::Connectable, true);
         iconLabel->setPixmap(QIcon::fromTheme(Kcomputer_can_connect).pixmap(52, 52));
         stateLabel->setText(tr("Auto connecting..."));

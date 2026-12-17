@@ -6,6 +6,7 @@
 #include "discovercontroller_p.h"
 #include "utils/cooperationutil.h"
 #include "utils/historymanager.h"
+#include "utils/rememberedconnection.h"
 #include "common/log.h"
 
 #include <QProcess>
@@ -809,9 +810,14 @@ void DiscoverController::compatAddDeivces(StringMap infoMap)
         devInfo->setIpAddress(ip);
         if (devInfo->discoveryMode() == DeviceInfo::DiscoveryMode::Everyone) {
             DLOG << "Device is discoverable by everyone";
-            if (sharedip == CooperationUtil::localIPAddress() || _connectedDevice == devInfo->ipAddress())
+            // 重启前的兼容广播可能仍带共享 IP，待机监听期间不能恢复旧桌面状态。
+            if (RememberedConnection::autoConnecting() && RememberedConnection::load().isServerOf(ip))
+                devInfo->setConnectStatus(DeviceInfo::Connectable);
+            else if (sharedip == CooperationUtil::localIPAddress() || _connectedDevice == devInfo->ipAddress())
                 devInfo->setConnectStatus(DeviceInfo::Connected);
 
+            if (auto old = findDeviceByIP(ip))
+                d->onlineDeviceList.removeOne(old);
             d->onlineDeviceList.append(devInfo);
             addedList.append(devInfo);
         }
