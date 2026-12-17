@@ -196,6 +196,12 @@ void ShareHelperPrivate::initAutoConnect()
     acts.canConnect = [this] { return canAutoConnect(); };
     acts.connect = [this] { autoConnect(); };
     autoConnector = new AutoConnector(acts, this);
+    connect(ShareCooperationServiceManager::instance()->server().data(), &ShareCooperationService::clientLeft,
+            this, [this](const QString &ip) {
+        // 登录界面退出时，尽快让桌面接管连接。
+        if (standbyServer && rememberedServer(ip) && autoConnector->state() == AutoConnector::Waiting)
+            autoConnector->start();
+    });
 
     connect(autoConnector, &AutoConnector::stateChanged, this, [this] {
         refreshAutoConnectState();
@@ -269,7 +275,10 @@ void ShareHelperPrivate::updateStandbyServer()
         return;
 
     const auto rec = RememberedConnection::load();
-    const bool want = state == AutoConnector::Waiting && !targetDeviceInfo
+    // RPC 失败回调触发 Waiting 时，尚未清空本次请求的目标。
+    const bool retrying = silent && !isRecvMode && targetDeviceInfo
+            && rec.isServerOf(targetDeviceInfo->ipAddress());
+    const bool want = state == AutoConnector::Waiting && (!targetDeviceInfo || retrying)
             && rec.role == RememberedConnection::Server && !rec.fingerprint.isEmpty();
     if (!want) {
         if (standbyServer && server->isRunning()) {
@@ -284,7 +293,8 @@ void ShareHelperPrivate::updateStandbyServer()
 
     // Same layout and trusted client as the remembered session, crypto always on.
     DeviceInfoPointer peer(new DeviceInfo(rec.ip, rec.deviceName));
-    server->setServerConfig(DiscoverController::selfInfo(), peer);
+    if (!server->setServerConfig(DiscoverController::selfInfo(), peer, true))
+        return;
     server->setEnableCrypto(true);
     SslCertConf::ins()->writeTrustPrint(false, rec.fingerprint.toStdString());
     standbyServer = server->restartBarrier();
@@ -577,7 +587,9 @@ void ShareHelper::connectToDevice(const DeviceInfoPointer info)
     }
     DeviceInfoPointer selfinfo = DiscoverController::selfInfo();
     DLOG << "Setting server config with self device:" << selfinfo->deviceName().toStdString();
-    ShareCooperationServiceManager::instance()->server()->setServerConfig(selfinfo, info);
+    // 自动重试期间保持待机配置，桌面协商成功才恢复剪贴板。
+    if (!d->standbyServer)
+        ShareCooperationServiceManager::instance()->server()->setServerConfig(selfinfo, info);
 
     d->targetDeviceInfo = DeviceInfoPointer::create(*info.data());
     d->isRecvMode = false;
@@ -804,7 +816,9 @@ void ShareHelper::handleConnectResult(int result, const QString &clientprint)
 
         //启动 ShareCooperationServic
         DLOG << "Starting barrier server";
-        auto started = server->restartBarrier();
+        const bool configured = !d->standbyServer
+                || server->setServerConfig(DiscoverController::selfInfo(), d->targetDeviceInfo);
+        auto started = configured && server->restartBarrier();
         if (!started) {
             WLOG << "Failed to start barrier server!";
             DLOG << "Failed to start barrier server";

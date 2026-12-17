@@ -48,7 +48,7 @@ void ShareCooperationService::setBarrierType(BarrierType type)
     terminateAllBarriers();
 }
 
-void ShareCooperationService::setServerConfig(const DeviceInfoPointer selfDevice, const DeviceInfoPointer targetDevice)
+bool ShareCooperationService::setServerConfig(const DeviceInfoPointer selfDevice, const DeviceInfoPointer targetDevice, bool waiting)
 {
     DLOG << "Setting server config with self device:" << selfDevice->ipAddress().toStdString()
                               << "target device:" << targetDevice->ipAddress().toStdString();
@@ -60,8 +60,8 @@ void ShareCooperationService::setServerConfig(const DeviceInfoPointer selfDevice
     config.screen_left = link ? selfDevice->ipAddress() : targetDevice->ipAddress();
     config.screen_right = link ? targetDevice->ipAddress() : selfDevice->ipAddress();
 
-    config.clipboardSharing = selfDevice->clipboardShared();
-    setServerConfig(config);
+    config.clipboardSharing = !waiting && selfDevice->clipboardShared();
+    return setServerConfig(config);
 }
 
 BarrierType ShareCooperationService::barrierType() const
@@ -456,7 +456,10 @@ void ShareCooperationService::barrierFinished(int exitCode, QProcess::ExitStatus
         restartBarrier();
 #else
         DLOG << "Linux platform, restarting barrier after 1 second";
-        QTimer::singleShot(1000, this, SLOT(restartBarrier()));
+        QTimer::singleShot(1000, this, [this] {
+            if (_expectedRunning && !isRunning())
+                restartBarrier();
+        });
 #endif
         LOG << "detected process not running, auto restarting";
     }
@@ -480,6 +483,10 @@ void ShareCooperationService::appendLogRaw(const QString &text, bool error)
             DLOG << line.toStdString();
             if (_brrierType == BarrierType::Client && line.contains(QLatin1String("connected to server")))
                 emit barrierConnected();
+            if (_brrierType == BarrierType::Server && _expectedRunning
+                && line.endsWith(QLatin1String("\" has disconnected"))
+                && line.contains(QLatin1String("NOTE: client \"")))
+                emit clientLeft(line.section('"', 1, 1));
         }
     }
 }

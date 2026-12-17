@@ -51,6 +51,8 @@ Package: dde-cooperation
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends},
  libqrencode4,
+ python3 (>= 3.9),
+ systemd,
  dde-cooperation-transfer
 Replaces:
  QtZeroConf,

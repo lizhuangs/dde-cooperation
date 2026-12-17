@@ -620,3 +620,19 @@ TEST_F(ShareHelperTest, StandbyServerStartsWhileWaiting)
     helper->d->autoConnector->stop();
     RememberedConnection::clear();
 }
+
+TEST_F(ShareHelperTest, StandbySurvivesDesktopRetryWhileGreeterIsActive)
+{
+    StandbyStubScope s;
+    rememberServerOf(helper, "10.0.0.43");
+    auto d = helper->d;
+    d->targetDeviceInfo.reset();
+    d->autoConnector->start();
+    d->autoConnector->attempt();
+    ASSERT_TRUE(d->targetDeviceInfo);
+    helper->handleConnectResult(SHARE_CONNECT_UNABLE, {});
+    EXPECT_EQ(d->autoConnector->state(), AutoConnector::Waiting);
+    EXPECT_TRUE(d->standbyServer);
+    d->autoConnector->stop();
+    RememberedConnection::clear();
+}

@@ -17,3 +17,7 @@ usr/share/dsg/configs/org.deepin.dde.cooperation/*.json
 usr/share/applications/dde-cooperation.desktop
 usr/share/deepin-log-viewer/deepin-log.conf.d/dde-cooperation.json
 usr/share/deepin-manual/manual-assets/application/dde-cooperation
+dist/lightdm/greeter-client usr/libexec/dde-cooperation
+dist/lightdm/greeter-hook usr/libexec/dde-cooperation
+dist/lightdm/10-dde-cooperation.conf usr/share/lightdm/lightdm.conf.d
+dist/lightdm/dde-cooperation-greeter.service usr/lib/systemd/system

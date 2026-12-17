@@ -172,3 +172,28 @@ TEST(ShareCooperationServiceManagerTest, StartServerEmitsAndReturnsTrue)
 {
     EXPECT_TRUE(ShareCooperationServiceManager::instance()->startServer("msg"));
 }
+
+// 登录前保留屏幕方向，进入桌面后恢复用户设置的剪贴板共享。
+TEST(ShareCooperationServiceTest, WaitingServerThenDesktopSession)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    auto manager = ShareCooperationServiceManager::instance();
+    auto server = manager->server();
+    server->setBarrierProfile(tmp.path());
+    DeviceInfoPointer self(new DeviceInfo("10.0.0.1", "Self"));
+    DeviceInfoPointer peer(new DeviceInfo("10.0.0.2", "Peer"));
+    self->setClipboardShared(true);
+    self->setLinkMode(DeviceInfo::LinkMode::RightMode);
+    QFile config(tmp.filePath(".barrier.conf"));
+    ASSERT_TRUE(server->setServerConfig(self, peer, true));
+    ASSERT_TRUE(config.open(QIODevice::ReadOnly));
+    const auto waiting = config.readAll();
+    EXPECT_TRUE(waiting.contains("right = 10.0.0.2"));
+    EXPECT_TRUE(waiting.contains("clipboardSharing = false"));
+    config.close();
+    ASSERT_TRUE(server->setServerConfig(self, peer));
+    ASSERT_TRUE(config.open(QIODevice::ReadOnly));
+    EXPECT_TRUE(config.readAll().contains("clipboardSharing = true"));
+    server->setBarrierProfile(manager->barrierProfile());
+}
