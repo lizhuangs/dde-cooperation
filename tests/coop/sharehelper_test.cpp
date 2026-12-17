@@ -620,3 +620,77 @@ TEST_F(ShareHelperTest, StandbyServerStartsWhileWaiting)
     helper->d->autoConnector->stop();
     RememberedConnection::clear();
 }
+
+TEST_F(ShareHelperTest, StandbySurvivesDesktopRetryWhileGreeterIsActive)
+{
+    StandbyStubScope s;
+    rememberServerOf(helper, "10.0.0.43");
+    auto d = helper->d;
+    d->targetDeviceInfo.reset();
+    d->autoConnector->start();
+    d->autoConnector->attempt();
+    ASSERT_TRUE(d->targetDeviceInfo);
+    helper->handleConnectResult(SHARE_CONNECT_UNABLE, {});
+    EXPECT_EQ(d->autoConnector->state(), AutoConnector::Waiting);
+    EXPECT_TRUE(d->standbyServer);
+    d->autoConnector->stop();
+    RememberedConnection::clear();
+}
+
+TEST_F(ShareHelperTest, GreeterConnectionPausesRequestsAndClearsWaitingNotice)
+{
+    using cooperation_core::GreeterConnection;
+    StandbyStubScope s;
+    const QString ip = QStringLiteral("10.0.0.44");
+    rememberServerOf(helper, ip);
+    auto d = helper->d;
+    d->targetDeviceInfo.reset();
+    d->confirmTimer.stop();
+    d->isRecvMode = false;
+    d->autoConnector->start();
+    d->autoConnector->waitingTooLong();
+    EXPECT_TRUE(d->waitingNotice);
+
+    auto &greeter = GreeterConnection::instance();
+    greeter.setState(ip, GreeterConnection::Connected);
+    EXPECT_FALSE(d->waitingNotice);
+    d->autoConnector->waitingTooLong();
+    EXPECT_FALSE(d->waitingNotice);
+    d->autoConnector->attempt();
+    EXPECT_EQ(d->autoConnector->state(), AutoConnector::Waiting);
+
+    greeter.setState(ip, GreeterConnection::Offline);
+    d->autoConnector->attempt();
+    EXPECT_EQ(d->autoConnector->state(), AutoConnector::Requesting);
+    d->confirmTimer.stop();
+    d->targetDeviceInfo.reset();
+    d->autoConnector->stop();
+    RememberedConnection::clear();
+}
+
+TEST_F(ShareHelperTest, GreeterExitRestartsDesktopHandshakeWithFreshTarget)
+{
+    StandbyStubScope s;
+    const QString ip = QStringLiteral("10.0.0.45");
+    rememberServerOf(helper, ip);
+    auto d = helper->d;
+    d->isRecvMode = false;
+    d->confirmTimer.stop();
+    d->autoConnector->start();
+    d->autoConnector->attempt();
+    ASSERT_TRUE(d->standbyServer);
+    ASSERT_EQ(d->autoConnector->state(), AutoConnector::Requesting);
+    d->targetDeviceInfo = makeConnectedDev(ip, "peer");
+    ShareCooperationServiceManager::instance()->server()->clientLeft(ip);
+    EXPECT_TRUE(d->targetDeviceInfo.isNull());
+    EXPECT_FALSE(d->confirmTimer.isActive());
+    EXPECT_EQ(d->autoConnector->state(), AutoConnector::Waiting);
+    d->autoConnector->attempt();
+    EXPECT_EQ(d->autoConnector->state(), AutoConnector::Requesting);
+    ASSERT_TRUE(d->targetDeviceInfo);
+    EXPECT_EQ(d->targetDeviceInfo->ipAddress(), ip);
+    EXPECT_NE(d->targetDeviceInfo->connectStatus(), DeviceInfo::Connected);
+    d->confirmTimer.stop();
+    d->autoConnector->stop();
+    RememberedConnection::clear();
+}

@@ -1,0 +1,26 @@
+[Unit]
+Description=DDE Cooperation LightDM keyboard and mouse sharing
+PartOf=lightdm.service
+After=lightdm.service
+ConditionPathExists=/etc/dde-cooperation-greeter.json
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/dde-cooperation/greeter-client
+RuntimeDirectory=dde-cooperation-greeter
+RuntimeDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=2
+UMask=0077
+LimitCORE=0
+MemoryMax=160M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=CAP_SETGID CAP_SETUID CAP_CHOWN
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK

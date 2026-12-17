@@ -23,14 +23,20 @@ class StateLabel : public CooperationLabel
 public:
     explicit StateLabel(QWidget *parent = nullptr);
 
-    void setState(DeviceInfo::ConnectStatus state) { st = state; }
+    void setState(DeviceInfo::ConnectStatus state, bool connecting = false)
+    {
+        st = state;
+        autoConnecting = connecting;
+        update();
+    }
     DeviceInfo::ConnectStatus state() const { return st; }
 
 protected:
     void paintEvent(QPaintEvent *event) override;
 
 private:
-    DeviceInfo::ConnectStatus st;
+    DeviceInfo::ConnectStatus st = DeviceInfo::Offline;
+    bool autoConnecting = false;
 };
 
 class DeviceItem : public BackgroundWidget

@@ -158,6 +158,7 @@ void ShareHelperPrivate::cancelShareApply()
 
 void ShareHelperPrivate::notifyMessage(const QString &body, const QStringList &actions, int expireTimeout)
 {
+    waitingNotice = false;
 #ifdef __linux__
     notice->notifyMessage(tr("Cooperation"), body, actions, QVariantMap(), expireTimeout);
 #else
@@ -190,22 +191,53 @@ void ShareHelperPrivate::stopCooperation()
     DLOG << "Cooperation stopped";
 }
 
+void ShareHelperPrivate::closeWaitingNotice()
+{
+#ifdef __linux__
+    if (waitingNotice && notice)
+        notice->closeNotification();
+#endif
+    waitingNotice = false;
+}
+
 void ShareHelperPrivate::initAutoConnect()
 {
     AutoConnector::Actions acts;
     acts.canConnect = [this] { return canAutoConnect(); };
     acts.connect = [this] { autoConnect(); };
     autoConnector = new AutoConnector(acts, this);
+    connect(&GreeterConnection::instance(), &GreeterConnection::changed, this, [this](const QString &ip) {
+        if (GreeterConnection::instance().stateFor(ip) == GreeterConnection::Connected && rememberedServer(ip))
+            closeWaitingNotice();
+    });
+    connect(ShareCooperationServiceManager::instance()->server().data(), &ShareCooperationService::clientLeft,
+            this, [this](const QString &ip) {
+        // 登录界面退出时，尽快让桌面接管连接。
+        if (!standbyServer || !rememberedServer(ip)
+            || (autoConnector->state() != AutoConnector::Waiting && autoConnector->state() != AutoConnector::Requesting))
+            return;
+        // 登录前发出的静默请求可能仍在等待回复，不能沿用其目标状态和退避时间。
+        if (targetDeviceInfo && targetDeviceInfo->ipAddress() == ip && silent && !isRecvMode) {
+            confirmTimer.stop();
+            targetDeviceInfo.reset();
+        }
+        autoConnector->start();
+    });
 
     connect(autoConnector, &AutoConnector::stateChanged, this, [this] {
+        if (autoConnector->state() == AutoConnector::Connected || autoConnector->state() == AutoConnector::Idle)
+            closeWaitingNotice();
         refreshAutoConnectState();
         updateStandbyServer();
     });
     connect(autoConnector, &AutoConnector::waitingTooLong, this, [this] {
         const auto rec = RememberedConnection::load();
+        if (GreeterConnection::instance().stateFor(rec.ip) != GreeterConnection::Offline)
+            return;
         static QString body(tr("Waiting for \"%1\" to come online, will retry automatically"));
         const QString name = rec.deviceName.isEmpty() ? rec.ip : rec.deviceName;
         notifyMessage(body.arg(CommonUitls::elidedText(name, Qt::ElideMiddle, 15)), {}, 5 * 1000);
+        waitingNotice = true;
     });
     connect(autoConnector, &AutoConnector::reconnected, this, [this] {
         const auto rec = RememberedConnection::load();
@@ -235,7 +267,12 @@ void ShareHelperPrivate::initAutoConnect()
 
 bool ShareHelperPrivate::canAutoConnect() const
 {
-    if (targetDeviceInfo && targetDeviceInfo->connectStatus() == DeviceInfo::Connected)
+    // 登录界面已经接管键鼠，等它离开后再协商桌面连接。
+    if (standbyServer && GreeterConnection::instance().stateFor(RememberedConnection::load().ip)
+            == GreeterConnection::Connected)
+        return false;
+    if (targetDeviceInfo && targetDeviceInfo->connectStatus() == DeviceInfo::Connected
+        && !(standbyServer && silent && !isRecvMode && rememberedServer(targetDeviceInfo->ipAddress())))
         return false;
 
     auto mgr = ShareCooperationServiceManager::instance();
@@ -269,7 +306,10 @@ void ShareHelperPrivate::updateStandbyServer()
         return;
 
     const auto rec = RememberedConnection::load();
-    const bool want = state == AutoConnector::Waiting && !targetDeviceInfo
+    // RPC 失败回调触发 Waiting 时，尚未清空本次请求的目标。
+    const bool retrying = silent && !isRecvMode && targetDeviceInfo
+            && rec.isServerOf(targetDeviceInfo->ipAddress());
+    const bool want = state == AutoConnector::Waiting && (!targetDeviceInfo || retrying)
             && rec.role == RememberedConnection::Server && !rec.fingerprint.isEmpty();
     if (!want) {
         if (standbyServer && server->isRunning()) {
@@ -284,7 +324,8 @@ void ShareHelperPrivate::updateStandbyServer()
 
     // Same layout and trusted client as the remembered session, crypto always on.
     DeviceInfoPointer peer(new DeviceInfo(rec.ip, rec.deviceName));
-    server->setServerConfig(DiscoverController::selfInfo(), peer);
+    if (!server->setServerConfig(DiscoverController::selfInfo(), peer, true))
+        return;
     server->setEnableCrypto(true);
     SslCertConf::ins()->writeTrustPrint(false, rec.fingerprint.toStdString());
     standbyServer = server->restartBarrier();
@@ -300,6 +341,8 @@ void ShareHelperPrivate::autoConnect()
     }
 
     auto info = DiscoverController::instance()->findDeviceByIP(rec.ip);
+    if (standbyServer && silent && !isRecvMode && targetDeviceInfo && rec.isServerOf(targetDeviceInfo->ipAddress()))
+        targetDeviceInfo.reset();
     if (!info) {
         // Not discovered yet (e.g. right after boot), build it from the record.
         info = DeviceInfoPointer(new DeviceInfo(rec.ip, rec.deviceName));
@@ -319,8 +362,15 @@ void ShareHelperPrivate::refreshAutoConnectState()
     if (!rec.isValid())
         return;
     auto info = DiscoverController::instance()->findDeviceByIP(rec.ip);
-    if (info)
+    if (info) {
+        // 发现缓存的共享标记不能作为桌面协商成功的依据。
+        if (RememberedConnection::autoConnecting() && rec.role == RememberedConnection::Server
+            && info->connectStatus() == DeviceInfo::Connected) {
+            info = DeviceInfoPointer::create(*info);
+            info->setConnectStatus(DeviceInfo::Offline);
+        }
         DiscoverController::instance()->updateDeviceState({ info });
+    }
 }
 
 void ShareHelperPrivate::saveRemembered(int role, const QString &ip, const QString &name, const QString &print)
@@ -338,7 +388,7 @@ void ShareHelperPrivate::saveRemembered(int role, const QString &ip, const QStri
     refreshAutoConnectState();
 }
 
-void ShareHelperPrivate::resetSession()
+void ShareHelperPrivate::resetSession(bool peerOffline)
 {
     barrierReadyTimer.stop();
     autoAcceptGuard.stop();
@@ -349,7 +399,7 @@ void ShareHelperPrivate::resetSession()
     ShareCooperationServiceManager::instance()->stop();
 
     if (targetDeviceInfo) {
-        targetDeviceInfo->setConnectStatus(DeviceInfo::Connectable);
+        targetDeviceInfo->setConnectStatus(peerOffline ? DeviceInfo::Offline : DeviceInfo::Connectable);
         DiscoverController::instance()->updateDeviceState({ DeviceInfoPointer::create(*targetDeviceInfo.data()) });
     }
 
@@ -577,9 +627,13 @@ void ShareHelper::connectToDevice(const DeviceInfoPointer info)
     }
     DeviceInfoPointer selfinfo = DiscoverController::selfInfo();
     DLOG << "Setting server config with self device:" << selfinfo->deviceName().toStdString();
-    ShareCooperationServiceManager::instance()->server()->setServerConfig(selfinfo, info);
+    // 自动重试期间保持待机配置，桌面协商成功才恢复剪贴板。
+    if (!d->standbyServer)
+        ShareCooperationServiceManager::instance()->server()->setServerConfig(selfinfo, info);
 
     d->targetDeviceInfo = DeviceInfoPointer::create(*info.data());
+    if (d->targetDeviceInfo->connectStatus() == DeviceInfo::Connected)
+        d->targetDeviceInfo->setConnectStatus(DeviceInfo::Connectable);
     d->isRecvMode = false;
     d->isReplied = false;
     d->isTimeout = false;
@@ -804,7 +858,9 @@ void ShareHelper::handleConnectResult(int result, const QString &clientprint)
 
         //启动 ShareCooperationServic
         DLOG << "Starting barrier server";
-        auto started = server->restartBarrier();
+        const bool configured = !d->standbyServer
+                || server->setServerConfig(DiscoverController::selfInfo(), d->targetDeviceInfo);
+        auto started = configured && server->restartBarrier();
         if (!started) {
             WLOG << "Failed to start barrier server!";
             DLOG << "Failed to start barrier server";
@@ -1090,7 +1146,7 @@ void ShareHelper::handlePeerQuit(const QString &ip, const QString &devName)
 
     // The remembered client logged out or shut down: wait for it to come back.
     LOG << "Remembered peer quit: " << ip.toStdString();
-    d->resetSession();
+    d->resetSession(true);
     d->autoConnector->onNetworkLost();
 }
 
@@ -1179,7 +1235,7 @@ void ShareHelper::onShareExcepted(int type, const QString &remote)
         DLOG << "Exception type: EX_NETWORK_PINGOUT";
         const QString ip = d->targetDeviceInfo->ipAddress();
         // Clean up both ends so that the reconnect is not rejected as busy.
-        d->resetSession();
+        d->resetSession(true);
 
         if (RememberedConnection::load().isRemembered(ip)) {
             // The remembered session recovers by itself, no dialog.
@@ -1214,7 +1270,7 @@ int ShareHelper::selfSharing(const QString &shareIp)
             return 1;
         }
 
-        auto sharing =  (server && server->isRunning()) || (client && client->isRunning());
+        auto sharing = (server && !d->standbyServer && server->isRunning()) || (client && client->isRunning());
         DLOG << "Sharing status:" << sharing;
         return sharing ? 0 : 1;
     }

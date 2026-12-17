@@ -149,14 +149,17 @@ TEST(ShareCooperationServiceManagerTest, BarrierProfileReturnsNonEmpty)
     EXPECT_FALSE(ShareCooperationServiceManager::instance()->barrierProfile().isEmpty());
 }
 
-// stop():同步执行 client->stopBarrier + setClientTargetIp("") + emit stopShareServer(queued)。
-// 紧接 processEvents 触发排队槽 handleStopShareSever → _server->stopBarrier(pkill,无进程安全)。
-// 关键:此测试必须排在 StartServer 测试之前,否则 pending 的 startShareServer 会被一并触发。
-TEST(ShareCooperationServiceManagerTest, StopAndProcessEventsCoverHandleStopShareSever)
+TEST(ShareCooperationServiceManagerTest, SessionStopDoesNotStopNextStandbyServer)
 {
-    EXPECT_NO_FATAL_FAILURE(ShareCooperationServiceManager::instance()->stop());
-    QCoreApplication::processEvents();  // flush 排队的 stopShareServer → handleStopShareSever
-    SUCCEED();
+    auto *manager = ShareCooperationServiceManager::instance();
+    auto server = manager->server();
+    server->_expectedRunning = true;
+    manager->stop();
+    EXPECT_FALSE(server->_expectedRunning);
+    server->_expectedRunning = true;
+    QCoreApplication::sendPostedEvents(manager, QEvent::MetaCall);
+    EXPECT_TRUE(server->_expectedRunning);
+    server->_expectedRunning = false;
 }
 
 // stopServer() 仅 emit(queued)。
@@ -171,4 +174,29 @@ TEST(ShareCooperationServiceManagerTest, StopServerDoesNotCrash)
 TEST(ShareCooperationServiceManagerTest, StartServerEmitsAndReturnsTrue)
 {
     EXPECT_TRUE(ShareCooperationServiceManager::instance()->startServer("msg"));
+}
+
+// 登录前保留屏幕方向，进入桌面后恢复用户设置的剪贴板共享。
+TEST(ShareCooperationServiceTest, WaitingServerThenDesktopSession)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    auto manager = ShareCooperationServiceManager::instance();
+    auto server = manager->server();
+    server->setBarrierProfile(tmp.path());
+    DeviceInfoPointer self(new DeviceInfo("10.0.0.1", "Self"));
+    DeviceInfoPointer peer(new DeviceInfo("10.0.0.2", "Peer"));
+    self->setClipboardShared(true);
+    self->setLinkMode(DeviceInfo::LinkMode::RightMode);
+    QFile config(tmp.filePath(".barrier.conf"));
+    ASSERT_TRUE(server->setServerConfig(self, peer, true));
+    ASSERT_TRUE(config.open(QIODevice::ReadOnly));
+    const auto waiting = config.readAll();
+    EXPECT_TRUE(waiting.contains("right = 10.0.0.2"));
+    EXPECT_TRUE(waiting.contains("clipboardSharing = false"));
+    config.close();
+    ASSERT_TRUE(server->setServerConfig(self, peer));
+    ASSERT_TRUE(config.open(QIODevice::ReadOnly));
+    EXPECT_TRUE(config.readAll().contains("clipboardSharing = true"));
+    server->setBarrierProfile(manager->barrierProfile());
 }

@@ -2163,6 +2163,10 @@ Server::removeClient(BaseClientProxy* client)
 	m_events->removeHandler(m_events->forClipboard().clipboardChanged(),
 							client->getEventTarget());
 
+	// 正常断开、心跳超时、写入失败都在移除已接纳的客户端时上报一次。
+	if (client != m_primaryClient) {
+		LOG((CLOG_NOTE "client \"%s\" has disconnected", getName(client).c_str()));
+	}
 	// remove from list
 	m_clients.erase(getName(client));
 	m_clientSet.erase(i);

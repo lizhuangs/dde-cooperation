@@ -52,6 +52,7 @@
 #include "platform/OSXDragSimulator.h"
 #endif
 
+#include <cstdlib>
 #include <iostream>
 #include <stdio.h>
 #include <sstream>
@@ -272,6 +273,9 @@ ClientApp::handleClientRestart(const Event&, void* vtimer)
 void
 ClientApp::scheduleClientRestart(double retryTime)
 {
+    // LightDM 可能先创建授权文件，再写入当前 X11 会话的凭据。
+    if (std::getenv("DDE_COOPERATION_GREETER"))
+        retryTime = 3.0;
     // install a timer and handler to retry later
     LOG((CLOG_DEBUG "retry in %.0f seconds", retryTime));
     EventQueueTimer* timer = m_events->newOneShotTimer(retryTime, NULL);

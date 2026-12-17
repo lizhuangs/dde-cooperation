@@ -44,11 +44,13 @@ public:
     // can connect before its user logs in (e.g. from the login screen).
     void updateStandbyServer();
     bool standbyServer { false };
+    bool waitingNotice { false };
+    void closeWaitingNotice();
     void autoConnect();
     void refreshAutoConnectState();
     void saveRemembered(int role, const QString &ip, const QString &name, const QString &print);
     // Shared cleanup for disconnect, heartbeat timeout and auto accept rollback.
-    void resetSession();
+    void resetSession(bool peerOffline = false);
     // Shows the fail page, or only logs it during a silent auto request.
     void showFailPage(const QString &title, const QString &msg, bool retry);
 

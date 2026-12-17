@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# 登录流程不依赖协同服务成功启动。
+case "$1" in
+    start)
+        if [ "$DISPLAY" = :0 ] && [ "${XDG_SEAT:-seat0}" = seat0 ]; then
+            /usr/bin/systemctl --no-block restart dde-cooperation-greeter.service || :
+        fi ;;
+    stop)
+        /usr/bin/systemctl stop dde-cooperation-greeter.service || : ;;
+esac
+exit 0

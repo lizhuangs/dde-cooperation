@@ -224,3 +224,14 @@
 - 在 `master` 上新建分支 `feat/remember-connection` 开发
 - 本地用 `dpkg-buildpackage` 构建 deb，在 200、195 上同时替换系统包（两台从 1.2.7 一起升级，避免新旧协议混用）
 - 系统更新可能覆盖此包，需要时重新安装
+
+## 10. LightDM 登录界面键鼠协作
+
+只支持 seat0 的 LightDM X11 登录界面（:0）和 IPv4 直连。登录认证仍由 LightDM 完成。登录界面不发布桌面发现信息。主控端单独跟踪待机服务的键鼠连接，不更改设备的桌面权限。收到握手事件时显示“正在自动连接…”，匹配已记住的客户端后显示“已连接”，暂停桌面重试并撤销等待提示。客户端离开、心跳超时或写入失败时清除连接状态并恢复重试。桌面连接成功后按桌面状态显示。
+
+- 主控端记住被控端后，在等待桌面响应期间保留加密的 Barrier 服务，禁用待机剪贴板。桌面协商成功后恢复正常配置。
+- 被控端需开启协作自启动、外设共享并记住主控端。管理员核对两端证书后，单独授权登录前控制。仅安装软件包不会授权。
+- 授权文件为 root 所有的 `/etc/dde-cooperation-greeter.json`，权限 0600。字段 `user` 为本机登录账户，`ip` 和 `fingerprint` 必须与该账户的 RememberedConnection 匹配。指纹必须核对主控端实际证书的 SHA-256。更换证书后需重新核准。
+- 服务降权到指定用户后读取桌面配置，使用 lightdm 身份运行客户端。临时凭据只存放于 systemd 的运行目录。登录界面客户端禁用剪贴板。用户会话启动前停止服务，另有 seat 状态检查。
+- 部署前用 `lightdm --show-config` 核对现有 greeter-setup-script 和 session-setup-script。已有同名钩子时需由管理员合并。首次安装可在登录界面用 `systemctl start dde-cooperation-greeter.service` 启用，无需重启 LightDM。下次 LightDM 启动时加载钩子。
+- 撤销时先删除授权文件，再执行 `systemctl stop dde-cooperation-greeter.service`。卸载前同样先撤销授权。

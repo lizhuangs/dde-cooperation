@@ -70,7 +70,7 @@ Client::Client(IEventQueue* events, const std::string& name, const NetworkAddres
     m_socket(NULL),
     m_useSecureNetwork(args.m_enableCrypto),
     m_args(args),
-    m_enableClipboard(true)
+    m_enableClipboard(!std::getenv("DDE_COOPERATION_GREETER"))
 {
     assert(m_socketFactory != NULL);
     assert(m_screen        != NULL);
@@ -366,7 +366,7 @@ Client::setOptions(const OptionsList& options)
             if (*index == static_cast<OptionValue>(false)) {
                 LOG((CLOG_NOTE "clipboard sharing is disabled"));
             }
-            m_enableClipboard = *index;
+            m_enableClipboard = *index && !std::getenv("DDE_COOPERATION_GREETER");
 
             break;
         }
