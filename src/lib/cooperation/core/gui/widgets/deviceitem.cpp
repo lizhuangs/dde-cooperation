@@ -218,7 +218,7 @@ void DeviceItem::setDeviceStatus(DeviceInfo::ConnectStatus status)
     if (status != DeviceInfo::Connected && greeter == GreeterConnection::Connected) {
         stateLabel->setState(DeviceInfo::Connected);
         iconLabel->setPixmap(QIcon::fromTheme(Kcomputer_connected).pixmap(52, 52));
-        stateLabel->setText(tr("Connected (login screen)"));
+        stateLabel->setText(tr("connected"));
         return;
     }
     if (status != DeviceInfo::Connected && (greeter == GreeterConnection::Connecting

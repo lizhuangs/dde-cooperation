@@ -228,7 +228,6 @@ ClientProxy1_0::parseMessage(const UInt8* code)
 void
 ClientProxy1_0::handleDisconnect(const Event&, void*)
 {
-    LOG((CLOG_NOTE "client \"%s\" has disconnected", getName().c_str()));
     disconnect();
 }
 

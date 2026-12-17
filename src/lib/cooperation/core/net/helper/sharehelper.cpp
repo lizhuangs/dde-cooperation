@@ -158,6 +158,7 @@ void ShareHelperPrivate::cancelShareApply()
 
 void ShareHelperPrivate::notifyMessage(const QString &body, const QStringList &actions, int expireTimeout)
 {
+    waitingNotice = false;
 #ifdef __linux__
     notice->notifyMessage(tr("Cooperation"), body, actions, QVariantMap(), expireTimeout);
 #else
@@ -190,12 +191,25 @@ void ShareHelperPrivate::stopCooperation()
     DLOG << "Cooperation stopped";
 }
 
+void ShareHelperPrivate::closeWaitingNotice()
+{
+#ifdef __linux__
+    if (waitingNotice && notice)
+        notice->closeNotification();
+#endif
+    waitingNotice = false;
+}
+
 void ShareHelperPrivate::initAutoConnect()
 {
     AutoConnector::Actions acts;
     acts.canConnect = [this] { return canAutoConnect(); };
     acts.connect = [this] { autoConnect(); };
     autoConnector = new AutoConnector(acts, this);
+    connect(&GreeterConnection::instance(), &GreeterConnection::changed, this, [this](const QString &ip) {
+        if (GreeterConnection::instance().stateFor(ip) == GreeterConnection::Connected && rememberedServer(ip))
+            closeWaitingNotice();
+    });
     connect(ShareCooperationServiceManager::instance()->server().data(), &ShareCooperationService::clientLeft,
             this, [this](const QString &ip) {
         // 登录界面退出时，尽快让桌面接管连接。
@@ -204,14 +218,19 @@ void ShareHelperPrivate::initAutoConnect()
     });
 
     connect(autoConnector, &AutoConnector::stateChanged, this, [this] {
+        if (autoConnector->state() == AutoConnector::Connected || autoConnector->state() == AutoConnector::Idle)
+            closeWaitingNotice();
         refreshAutoConnectState();
         updateStandbyServer();
     });
     connect(autoConnector, &AutoConnector::waitingTooLong, this, [this] {
         const auto rec = RememberedConnection::load();
+        if (GreeterConnection::instance().stateFor(rec.ip) != GreeterConnection::Offline)
+            return;
         static QString body(tr("Waiting for \"%1\" to come online, will retry automatically"));
         const QString name = rec.deviceName.isEmpty() ? rec.ip : rec.deviceName;
         notifyMessage(body.arg(CommonUitls::elidedText(name, Qt::ElideMiddle, 15)), {}, 5 * 1000);
+        waitingNotice = true;
     });
     connect(autoConnector, &AutoConnector::reconnected, this, [this] {
         const auto rec = RememberedConnection::load();
@@ -241,6 +260,10 @@ void ShareHelperPrivate::initAutoConnect()
 
 bool ShareHelperPrivate::canAutoConnect() const
 {
+    // 登录界面已经接管键鼠，等它离开后再协商桌面连接。
+    if (standbyServer && GreeterConnection::instance().stateFor(RememberedConnection::load().ip)
+            == GreeterConnection::Connected)
+        return false;
     if (targetDeviceInfo && targetDeviceInfo->connectStatus() == DeviceInfo::Connected)
         return false;
 
@@ -348,7 +371,7 @@ void ShareHelperPrivate::saveRemembered(int role, const QString &ip, const QStri
     refreshAutoConnectState();
 }
 
-void ShareHelperPrivate::resetSession()
+void ShareHelperPrivate::resetSession(bool peerOffline)
 {
     barrierReadyTimer.stop();
     autoAcceptGuard.stop();
@@ -359,7 +382,7 @@ void ShareHelperPrivate::resetSession()
     ShareCooperationServiceManager::instance()->stop();
 
     if (targetDeviceInfo) {
-        targetDeviceInfo->setConnectStatus(DeviceInfo::Connectable);
+        targetDeviceInfo->setConnectStatus(peerOffline ? DeviceInfo::Offline : DeviceInfo::Connectable);
         DiscoverController::instance()->updateDeviceState({ DeviceInfoPointer::create(*targetDeviceInfo.data()) });
     }
 
@@ -1104,7 +1127,7 @@ void ShareHelper::handlePeerQuit(const QString &ip, const QString &devName)
 
     // The remembered client logged out or shut down: wait for it to come back.
     LOG << "Remembered peer quit: " << ip.toStdString();
-    d->resetSession();
+    d->resetSession(true);
     d->autoConnector->onNetworkLost();
 }
 
@@ -1193,7 +1216,7 @@ void ShareHelper::onShareExcepted(int type, const QString &remote)
         DLOG << "Exception type: EX_NETWORK_PINGOUT";
         const QString ip = d->targetDeviceInfo->ipAddress();
         // Clean up both ends so that the reconnect is not rejected as busy.
-        d->resetSession();
+        d->resetSession(true);
 
         if (RememberedConnection::load().isRemembered(ip)) {
             // The remembered session recovers by itself, no dialog.

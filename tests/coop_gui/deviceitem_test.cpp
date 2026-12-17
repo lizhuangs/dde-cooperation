@@ -196,7 +196,7 @@ TEST(DeviceItemTest, LoginScreenTracksBarrierWithoutChangingDesktopState)
     EXPECT_EQ(item.stateLabel->text(), DeviceItem::tr("Auto connecting..."));
     server.appendLogRaw("NOTE: client \"10.0.0.2\" has con", false);
     server.appendLogRaw("nected\n", false);
-    EXPECT_EQ(item.stateLabel->text(), DeviceItem::tr("Connected (login screen)"));
+    EXPECT_EQ(item.stateLabel->text(), DeviceItem::tr("connected"));
     EXPECT_EQ(peer->connectStatus(), DeviceInfo::Offline);
     DeviceItem refreshed;
     refreshed.setDeviceInfo(peer);
@@ -204,7 +204,9 @@ TEST(DeviceItemTest, LoginScreenTracksBarrierWithoutChangingDesktopState)
 
     server.appendLogRaw("NOTE: client \"10.0.0.2\" has disconnected\n", false);
     EXPECT_EQ(item.stateLabel->text(), DeviceItem::tr("offline"));
+    EXPECT_EQ(refreshed.stateLabel->text(), DeviceItem::tr("offline"));
     server.appendLogRaw("NOTE: client \"10.0.0.2\" has connected\n", true);
+    EXPECT_EQ(item.stateLabel->text(), DeviceItem::tr("connected"));
     ASSERT_TRUE(server.setServerConfig(self, peer));
     peer->setConnectStatus(DeviceInfo::Connected);
     item.setDeviceInfo(peer);

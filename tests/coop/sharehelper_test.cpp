@@ -636,3 +636,34 @@ TEST_F(ShareHelperTest, StandbySurvivesDesktopRetryWhileGreeterIsActive)
     d->autoConnector->stop();
     RememberedConnection::clear();
 }
+
+TEST_F(ShareHelperTest, GreeterConnectionPausesRequestsAndClearsWaitingNotice)
+{
+    using cooperation_core::GreeterConnection;
+    StandbyStubScope s;
+    const QString ip = QStringLiteral("10.0.0.44");
+    rememberServerOf(helper, ip);
+    auto d = helper->d;
+    d->targetDeviceInfo.reset();
+    d->confirmTimer.stop();
+    d->isRecvMode = false;
+    d->autoConnector->start();
+    d->autoConnector->waitingTooLong();
+    EXPECT_TRUE(d->waitingNotice);
+
+    auto &greeter = GreeterConnection::instance();
+    greeter.setState(ip, GreeterConnection::Connected);
+    EXPECT_FALSE(d->waitingNotice);
+    d->autoConnector->waitingTooLong();
+    EXPECT_FALSE(d->waitingNotice);
+    d->autoConnector->attempt();
+    EXPECT_EQ(d->autoConnector->state(), AutoConnector::Waiting);
+
+    greeter.setState(ip, GreeterConnection::Offline);
+    d->autoConnector->attempt();
+    EXPECT_EQ(d->autoConnector->state(), AutoConnector::Requesting);
+    d->confirmTimer.stop();
+    d->targetDeviceInfo.reset();
+    d->autoConnector->stop();
+    RememberedConnection::clear();
+}
