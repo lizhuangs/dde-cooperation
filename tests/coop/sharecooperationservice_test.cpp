@@ -149,14 +149,17 @@ TEST(ShareCooperationServiceManagerTest, BarrierProfileReturnsNonEmpty)
     EXPECT_FALSE(ShareCooperationServiceManager::instance()->barrierProfile().isEmpty());
 }
 
-// stop():同步执行 client->stopBarrier + setClientTargetIp("") + emit stopShareServer(queued)。
-// 紧接 processEvents 触发排队槽 handleStopShareSever → _server->stopBarrier(pkill,无进程安全)。
-// 关键:此测试必须排在 StartServer 测试之前,否则 pending 的 startShareServer 会被一并触发。
-TEST(ShareCooperationServiceManagerTest, StopAndProcessEventsCoverHandleStopShareSever)
+TEST(ShareCooperationServiceManagerTest, SessionStopDoesNotStopNextStandbyServer)
 {
-    EXPECT_NO_FATAL_FAILURE(ShareCooperationServiceManager::instance()->stop());
-    QCoreApplication::processEvents();  // flush 排队的 stopShareServer → handleStopShareSever
-    SUCCEED();
+    auto *manager = ShareCooperationServiceManager::instance();
+    auto server = manager->server();
+    server->_expectedRunning = true;
+    manager->stop();
+    EXPECT_FALSE(server->_expectedRunning);
+    server->_expectedRunning = true;
+    QCoreApplication::sendPostedEvents(manager, QEvent::MetaCall);
+    EXPECT_TRUE(server->_expectedRunning);
+    server->_expectedRunning = false;
 }
 
 // stopServer() 仅 emit(queued)。

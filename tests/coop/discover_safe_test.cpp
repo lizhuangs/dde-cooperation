@@ -148,6 +148,21 @@ TEST_F(DiscoverSafeTest, OnlineDeviceListStartsEmpty)
     EXPECT_TRUE(DiscoverController::instance()->getOnlineDeviceList().isEmpty());
 }
 
+TEST_F(DiscoverSafeTest, HistoryOfflineLeavesSessionIntactUntilPingOut)
+{
+    auto *c = DiscoverController::instance();
+    const QString ip = QStringLiteral("198.51.100.8");
+    c->_historyDevices.append(ip);
+    DeviceInfoPointer session(new DeviceInfo(ip, "peer"));
+    session->setConnectStatus(DeviceInfo::Connected);
+    c->updateDeviceState(session);
+    c->compatRemoveDeivce(ip);
+    ASSERT_TRUE(c->findDeviceByIP(ip));
+    EXPECT_EQ(c->findDeviceByIP(ip)->connectStatus(), DeviceInfo::Offline);
+    EXPECT_EQ(session->connectStatus(), DeviceInfo::Connected);
+    c->_connectedDevice.clear();
+}
+
 TEST_F(DiscoverSafeTest, FindDeviceByUnknownIPReturnsNull)
 {
     EXPECT_EQ(DiscoverController::instance()->findDeviceByIP("0.0.0.0"), nullptr);

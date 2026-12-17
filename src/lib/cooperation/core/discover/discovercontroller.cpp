@@ -382,8 +382,10 @@ void DiscoverController::updateDeviceState(const DeviceInfoPointer info)
         _connectedDevice = "";
     }
 
-    d->onlineDeviceList.append(info);
-    Q_EMIT deviceOnline({ info });
+    // 发现列表可能先于会话收到离线通知，不能改写会话的连接状态。
+    const auto snapshot = DeviceInfoPointer::create(*info);
+    d->onlineDeviceList.append(snapshot);
+    Q_EMIT deviceOnline({ snapshot });
 }
 
 void DiscoverController::onDConfigValueChanged(const QString &config, const QString &key)

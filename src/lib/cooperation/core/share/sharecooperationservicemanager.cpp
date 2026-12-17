@@ -54,8 +54,9 @@ void ShareCooperationServiceManager::stop()
 {
     _client->stopBarrier();
     _client->setClientTargetIp(""); // reset client by serverIp
-    emit stopShareServer();
-    DLOG << "Stop signal emitted";
+    // 会话重置后可能立即启动登录界面监听，不能让旧的停止请求延迟执行。
+    handleStopShareSever();
+    DLOG << "Session stopped";
 }
 
 bool ShareCooperationServiceManager::startServer(const QString &msg)
