@@ -61,6 +61,11 @@ void StateLabel::paintEvent(QPaintEvent *event)
         }
         break;
     case DeviceInfo::Connectable:
+        if (autoConnecting) {
+            brushColor = QColor(240, 165, 0, 36);
+            textColor = CooperationGuiHelper::isDarkTheme() ? QColor(255, 201, 80) : QColor(147, 92, 0);
+            break;
+        }
         DLOG << "Device status: Connectable";
         brushColor.setRgb(56, 127, 247, 22);
         textColor.setRgb(0, 130, 250);
@@ -177,6 +182,10 @@ void DeviceItem::initConnect()
 {
     DLOG << "Initializing device item connections";
     connect(btnBoxWidget, &ButtonBoxWidget::buttonClicked, this, &DeviceItem::onButtonClicked);
+    connect(&GreeterConnection::instance(), &GreeterConnection::changed, this, [this](const QString &ip) {
+        if (devInfo && devInfo->ipAddress() == ip)
+            setDeviceStatus(devInfo->connectStatus());
+    });
 }
 
 void DeviceItem::setDeviceName(const QString &name)
@@ -203,6 +212,23 @@ QString DeviceItem::rememberedText(const QString &state) const
 void DeviceItem::setDeviceStatus(DeviceInfo::ConnectStatus status)
 {
     DLOG << "Setting device status to:" << (int)status;
+    // 只覆盖卡片显示，保留原始状态供桌面功能判断权限。
+    const auto ip = devInfo->ipAddress();
+    const auto greeter = GreeterConnection::instance().stateFor(ip);
+    if (status != DeviceInfo::Connected && greeter == GreeterConnection::Connected) {
+        stateLabel->setState(DeviceInfo::Connected);
+        iconLabel->setPixmap(QIcon::fromTheme(Kcomputer_connected).pixmap(52, 52));
+        stateLabel->setText(tr("Connected (login screen)"));
+        return;
+    }
+    if (status != DeviceInfo::Connected && (greeter == GreeterConnection::Connecting
+        || (status == DeviceInfo::Connectable && RememberedConnection::autoConnecting()
+            && RememberedConnection::load().isServerOf(ip)))) {
+        stateLabel->setState(DeviceInfo::Connectable, true);
+        iconLabel->setPixmap(QIcon::fromTheme(Kcomputer_can_connect).pixmap(52, 52));
+        stateLabel->setText(tr("Auto connecting..."));
+        return;
+    }
     stateLabel->setState(status);
     switch (status) {
     case DeviceInfo::Connected: {
@@ -217,11 +243,7 @@ void DeviceItem::setDeviceStatus(DeviceInfo::ConnectStatus status)
         DLOG << "Setting status to Connectable";
         QIcon icon = QIcon::fromTheme(Kcomputer_can_connect);
         iconLabel->setPixmap(icon.pixmap(52, 52));
-        const auto rec = RememberedConnection::load();
-        if (RememberedConnection::autoConnecting() && rec.isServerOf(devInfo->ipAddress()))
-            stateLabel->setText(tr("Auto connecting..."));
-        else
-            stateLabel->setText(rememberedText(tr("connectable")));
+        stateLabel->setText(rememberedText(tr("connectable")));
         DLOG << "Device status set to Connectable";
     } break;
     case DeviceInfo::Offline:

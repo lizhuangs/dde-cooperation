@@ -7,6 +7,8 @@
 #include <QShowEvent>
 #include <QCoreApplication>
 #include "gui/widgets/deviceitem.h"
+#include "share/sharecooperationservice.h"
+#include <QTemporaryDir>
 #include "discover/deviceinfo.h"
 #include "addr_pri.h"
 
@@ -173,4 +175,38 @@ TEST(DeviceItemTest, LeaveAndShowEventsDoNotCrash)
     EXPECT_NO_FATAL_FAILURE(QCoreApplication::sendEvent(&item, &leave));
     QShowEvent show;
     EXPECT_NO_FATAL_FAILURE(QCoreApplication::sendEvent(&item, &show));
+}
+
+TEST(DeviceItemTest, LoginScreenTracksBarrierWithoutChangingDesktopState)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    ShareCooperationService server;
+    server.setBarrierProfile(tmp.path());
+    DeviceInfoPointer self(new DeviceInfo("10.0.0.1", "Host"));
+    DeviceInfoPointer peer(new DeviceInfo("10.0.0.2", "Guest"));
+    peer->setConnectStatus(DeviceInfo::Offline);
+    ASSERT_TRUE(server.setServerConfig(self, peer, true));
+    server._expectedRunning = true;
+
+    DeviceItem item;
+    item.setDeviceInfo(peer);
+    EXPECT_EQ(item.stateLabel->text(), DeviceItem::tr("offline"));
+    server.appendLogRaw("NOTE: accepted client connection\n", false);
+    EXPECT_EQ(item.stateLabel->text(), DeviceItem::tr("Auto connecting..."));
+    server.appendLogRaw("NOTE: client \"10.0.0.2\" has con", false);
+    server.appendLogRaw("nected\n", false);
+    EXPECT_EQ(item.stateLabel->text(), DeviceItem::tr("Connected (login screen)"));
+    EXPECT_EQ(peer->connectStatus(), DeviceInfo::Offline);
+    DeviceItem refreshed;
+    refreshed.setDeviceInfo(peer);
+    EXPECT_EQ(refreshed.stateLabel->text(), item.stateLabel->text());
+
+    server.appendLogRaw("NOTE: client \"10.0.0.2\" has disconnected\n", false);
+    EXPECT_EQ(item.stateLabel->text(), DeviceItem::tr("offline"));
+    server.appendLogRaw("NOTE: client \"10.0.0.2\" has connected\n", true);
+    ASSERT_TRUE(server.setServerConfig(self, peer));
+    peer->setConnectStatus(DeviceInfo::Connected);
+    item.setDeviceInfo(peer);
+    EXPECT_TRUE(item.stateLabel->text().startsWith(DeviceItem::tr("connected")));
 }

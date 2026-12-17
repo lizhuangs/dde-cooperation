@@ -183,6 +183,10 @@
 <context>
     <name>cooperation_core::DeviceItem</name>
     <message>
+        <source>Connected (login screen)</source>
+        <translation>已连接（登录界面）</translation>
+    </message>
+    <message>
         <location filename="../../src/lib/cooperation/core/gui/widgets/deviceitem.cpp" line="0"/>
         <source>Remembered</source>
         <translation>已记住</translation>
@@ -195,7 +199,7 @@
     <message>
         <location filename="../../src/lib/cooperation/core/gui/widgets/deviceitem.cpp" line="205"/>
         <source>connected</source>
-        <translation>协同中</translation>
+        <translation>已连接</translation>
     </message>
     <message>
         <location filename="../../src/lib/cooperation/core/gui/widgets/deviceitem.cpp" line="212"/>

@@ -19,6 +19,33 @@ QString readString(const char *key)
 }
 }   // namespace
 
+GreeterConnection::GreeterConnection()
+{
+    handshake.setSingleShot(true);
+    connect(&handshake, &QTimer::timeout, this, [this] { setState(peer, Offline); });
+}
+
+GreeterConnection &GreeterConnection::instance()
+{
+    static GreeterConnection connection;
+    return connection;
+}
+
+void GreeterConnection::setState(const QString &ip, State next)
+{
+    if (ip.isEmpty() || stateFor(ip) == next)
+        return;
+    const QString previous = peer;
+    handshake.stop();
+    peer = ip;
+    state = next;
+    if (next == Connecting)
+        handshake.start(10000);
+    if (!previous.isEmpty() && previous != peer)
+        emit changed(previous);
+    emit changed(peer);
+}
+
 bool RememberedConnection::allowAutoAccept(const QString &peerIp, const QString &peerPrint) const
 {
     return isClientOf(peerIp) && !fingerprint.isEmpty() && peerPrint == fingerprint;
@@ -69,8 +96,10 @@ void RememberedConnection::save(const RememberedConnection &record)
 
 void RememberedConnection::clear()
 {
+    const auto record = load();
     ConfigManager::instance()->appSetting()->removeGroup(RememberedGroup);
     ConfigManager::instance()->syncAppAttribute();
+    GreeterConnection::instance().setState(record.ip, GreeterConnection::Offline);
     LOG << "Remembered connection cleared";
 }
 

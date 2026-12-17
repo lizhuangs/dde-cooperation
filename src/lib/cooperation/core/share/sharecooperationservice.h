@@ -116,6 +116,9 @@ private:
     int _clientTargetPort { UNI_SHARE_SERVER_PORT };
 
     bool _expectedRunning = false;
+    QString _standbyPeer;
+    QString _logTail[2];
+    void clearStandbyStatus();
 };
 
 #endif   // SHARECOOPERATIONSERVICE_H

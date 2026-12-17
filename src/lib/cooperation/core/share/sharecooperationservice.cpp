@@ -7,6 +7,10 @@
 #include "common/log.h"
 #include "common/qtcompat.h"
 #include "discover/deviceinfo.h"
+#include "utils/rememberedconnection.h"
+#include <QCoreApplication>
+
+using cooperation_core::GreeterConnection;
 
 #include <common/constant.h>
 #include <common/commonutils.h>
@@ -61,7 +65,10 @@ bool ShareCooperationService::setServerConfig(const DeviceInfoPointer selfDevice
     config.screen_right = link ? targetDevice->ipAddress() : selfDevice->ipAddress();
 
     config.clipboardSharing = !waiting && selfDevice->clipboardShared();
-    return setServerConfig(config);
+    if (!setServerConfig(config))
+        return false;
+    _standbyPeer = waiting ? config.client_screen : QString();
+    return true;
 }
 
 BarrierType ShareCooperationService::barrierType() const
@@ -109,7 +116,15 @@ bool ShareCooperationService::setServerConfig(const ShareServerConfig &config)
     file.flush();
     file.close();
 
+    clearStandbyStatus();
+    _standbyPeer.clear();
     return true;
+}
+
+void ShareCooperationService::clearStandbyStatus()
+{
+    if (!_standbyPeer.isEmpty() && !QCoreApplication::closingDown())
+        GreeterConnection::instance().setState(_standbyPeer, GreeterConnection::Offline);
 }
 
 void ShareCooperationService::setClientTargetIp(const QString &ip)
@@ -177,6 +192,8 @@ void ShareCooperationService::terminateAllBarriers()
 bool ShareCooperationService::startBarrier()
 {
     LOG << "starting process";
+    _logTail[0].clear();
+    _logTail[1].clear();
     _expectedRunning = true;
 
     QString app;
@@ -245,6 +262,7 @@ void ShareCooperationService::stopBarrier()
     // LOG << "stopping process";
     _expectedRunning = false;
 
+    clearStandbyStatus();
     if (!barrierProcess()) {
         DLOG << "No barrier process, terminating all existing barriers";
         // kill existed process.
@@ -442,6 +460,7 @@ QString ShareCooperationService::appPath(const QString &name)
 
 void ShareCooperationService::barrierFinished(int exitCode, QProcess::ExitStatus)
 {
+    clearStandbyStatus();
     if (exitCode == 0) {
         LOG << "process exited normally";
         return;
@@ -472,7 +491,11 @@ void ShareCooperationService::appendLogRaw(const QString &text, bool error)
 #else
     QRegExp regExp("\r|\n|\r\n");
 #endif
-    for (QString line : text.split(regExp)) {
+    // 标准输出和错误输出可能分别拆成多次 readyRead。
+    auto &tail = _logTail[error ? 1 : 0];
+    auto lines = (tail + text).split(regExp);
+    tail = lines.takeLast().right(4096);
+    for (const QString &line : lines) {
         if (!line.isEmpty()) {
             // disable for privacy output
             // if (error) {
@@ -483,10 +506,19 @@ void ShareCooperationService::appendLogRaw(const QString &text, bool error)
             DLOG << line.toStdString();
             if (_brrierType == BarrierType::Client && line.contains(QLatin1String("connected to server")))
                 emit barrierConnected();
-            if (_brrierType == BarrierType::Server && _expectedRunning
-                && line.endsWith(QLatin1String("\" has disconnected"))
-                && line.contains(QLatin1String("NOTE: client \"")))
-                emit clientLeft(line.section('"', 1, 1));
+            if (_brrierType != BarrierType::Server || !_expectedRunning || _standbyPeer.isEmpty())
+                continue;
+            auto &greeter = GreeterConnection::instance();
+            const auto prefix = QStringLiteral("NOTE: client \"%1\" has ").arg(_standbyPeer);
+            if (line.endsWith(QLatin1String("NOTE: accepted client connection"))
+                    && greeter.stateFor(_standbyPeer) == GreeterConnection::Offline) {
+                greeter.setState(_standbyPeer, GreeterConnection::Connecting);
+            } else if (line.endsWith(prefix + "connected")) {
+                greeter.setState(_standbyPeer, GreeterConnection::Connected);
+            } else if (line.endsWith(prefix + "disconnected")) {
+                clearStandbyStatus();
+                emit clientLeft(_standbyPeer);
+            }
         }
     }
 }

@@ -6,8 +6,29 @@
 #define REMEMBEREDCONNECTION_H
 
 #include <QString>
+#include <QTimer>
 
 namespace cooperation_core {
+
+// 仅供设备卡片使用，不改变桌面发现状态或授予桌面操作权限。
+class GreeterConnection : public QObject
+{
+    Q_OBJECT
+public:
+    enum State { Offline, Connecting, Connected };
+    static GreeterConnection &instance();
+    State stateFor(const QString &ip) const { return ip == peer ? state : Offline; }
+    void setState(const QString &ip, State next);
+
+signals:
+    void changed(const QString &ip);
+
+private:
+    GreeterConnection();
+    QString peer;
+    State state = Offline;
+    QTimer handshake;
+};
 
 inline constexpr char RememberedGroup[] { "RememberedConnection" };
 inline constexpr char RememberedRoleKey[] { "role" };
